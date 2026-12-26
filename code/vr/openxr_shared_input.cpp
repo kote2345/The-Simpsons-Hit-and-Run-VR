@@ -280,34 +280,55 @@ void AdaptVrConsoleInput(const char* name,float value,bool desktop,
     else if(!std::strcmp(name,"RightStickY")){set("CameraMoveIn",std::max(0.0f,value));set("CameraMoveOut",std::max(0.0f,-value));set("feMouseDown",value);}
     else if(!std::strcmp(name,"A"))
     {
+        state->selectButton=value;
         set("feSelect",value);
         if(GetSharedVrState().vrModeEnabled)set("Jump",value);
     }
     else if(!std::strcmp(name,"B"))
     {
         state->backButton=value;set("feBack",value);
-        if(GetSharedVrState().vrModeEnabled)set("DoAction",value);
-        else set("Sprint",value);
+        if(!GetSharedVrState().vrModeEnabled)set("Sprint",value);
     }
-    else if(!std::strcmp(name,"X")){state->attackButton=value;set("feFunction1",value);set("Attack",value);}
-    else if(!std::strcmp(name,"Y")){set("feFunction2",value);set("DoAction",value);set("GetOutCar",value);}
+    else if(!std::strcmp(name,"X"))
+    {
+        state->attackButton=value;
+        set("feFunction1",value);
+        set("Attack",GetSharedVrState().vrModeEnabled?0.0f:value);
+    }
+    else if(!std::strcmp(name,"Y"))
+    {
+        // B precedes Y in every snapshot. Write each shared Win32 input once,
+        // so releasing one source cannot cancel the other.
+        set("feFunction2",value);
+        const float action=GetSharedVrState().vrModeEnabled?std::max(state->backButton,value):value;
+        set("DoAction",action);
+        set("GetOutCar",value);
+    }
     else if(!std::strcmp(name,"Start"))set("feStart",value);
-    else if(!std::strcmp(name,"LeftTrigger")){set("Reverse",value);set("CameraZoom",value);}
+    else if(!std::strcmp(name,"LeftTrigger"))
+    {
+        set("Reverse",GetSharedVrState().vrModeEnabled?value:std::max(state->backButton,value));
+        set("CameraZoom",value);
+    }
     else if(!std::strcmp(name,"RightTrigger"))
     {
-        set("Accelerate",value);
+        set("Accelerate",std::max(state->selectButton,value));
         // Quest exposes RightTrigger directly and CharacterMappable binds it
         // to Jump in Original mode. Win32 uses backend aliases instead.
-        if(!GetSharedVrState().vrModeEnabled)set("Jump",value);
+        if(!GetSharedVrState().vrModeEnabled)set("Jump",std::max(state->selectButton,value));
     }
     else if(!std::strcmp(name,"Black")){}
     else if(!std::strcmp(name,"White"))
     {
         // GUI grip edges are dispatched directly by the desktop OpenXR
         // runtime; retain only the gameplay alias here.
-        set("HandBrake",std::max(state->backButton,value));
+        set("HandBrake",GetSharedVrState().vrModeEnabled?std::max(state->backButton,value):value);
     }
-    else if(!std::strcmp(name,"LeftThumb")){set("Sprint",value);set("Horn",std::max(state->attackButton,value));}
+    else if(!std::strcmp(name,"LeftThumb"))
+    {
+        if(GetSharedVrState().vrModeEnabled)set("Sprint",value);
+        set("Horn",std::max(state->attackButton,value));
+    }
     else if(!std::strcmp(name,"RightThumb"))set("ResetCar",value);
 }
 

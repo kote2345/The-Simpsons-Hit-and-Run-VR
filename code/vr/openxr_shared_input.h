@@ -29,7 +29,10 @@ struct VrInputFrame
     float leftStickClick,rightStickClick;
 };
 typedef void (*VrInputBindingSink)(void* context,const char* consoleInput,float value);
-struct VrConsoleAdapterState { float backButton,attackButton;VrConsoleAdapterState():backButton(0),attackButton(0){} };
+struct VrConsoleAdapterState
+{
+    float selectButton=0, backButton=0, attackButton=0;
+};
 void AdaptVrConsoleInput(const char* semantic,float value,bool desktopAliases,
     bool horizontalMenuDominant,bool verticalMenuDominant,
     VrConsoleAdapterState* state,VrInputBindingSink sink,void* context);
