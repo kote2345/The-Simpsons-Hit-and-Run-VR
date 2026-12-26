@@ -71,6 +71,12 @@ class InteriorManager : public EventListener
         bool IsExiting(void) { return mState == EXIT; }
         tUID GetInterior(void) { return mCurrentInteriorUID;}
 
+        // Linux port: whether the player may jump / kick / sprint: not inside an interior (the game's rule), unless a
+        // mod allows it there (CustomInteriorSupport AllowJumping/AllowKicking/AllowSprinting, shar_modinteriors.h)
+        bool CanJump(void);
+        bool CanKick(void);
+        bool CanSprint(void);
+
         void Update( unsigned int elapsedTime );
 
         void CollectionEffect(const char* Name, const rmt::Vector& Pos);
@@ -88,7 +94,7 @@ class InteriorManager : public EventListener
             bool         random;
             int          weight;
 
-            char         gagFileName[13]; // force 8.3 compliance!
+            char         gagFileName[128];
             p3dCycleMode cycleMode;
             bool         triggered;
             bool         action;
@@ -101,7 +107,7 @@ class InteriorManager : public EventListener
             rmt::Vector  triggerPos;
             float        triggerRadius;
             unsigned char i_S_Movie;
-            char         gagFMVFileName[ 13 ]; // enforce 8.3 file naming.
+            char         gagFMVFileName[128];
             radKey32     soundID;
             bool         cameraShake;
             ShakeEventData shake;

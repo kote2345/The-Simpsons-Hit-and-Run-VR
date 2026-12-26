@@ -53,6 +53,9 @@
 #include <raddebug.hpp>
 
 #include <string.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 #ifdef __SWITCH__
 #include <switch.h>
 #endif
@@ -1127,7 +1130,7 @@ void CGuiScreenMiniMenu::InitIntro()
     // disable track(s) that are not unlocked
     //
     rAssert( m_pTrackMenu != NULL );
-    if( !CommandLineOptions::Get( CLO_SKIP_FE ) )
+    if( !CommandLineOptions::Get( CLO_SKIP_FE ) && !shar_ModHackRequired("UnlockBonusGame") )
     {
         for( int i = 0; i < NUM_TRACKS; i++ )
         {
@@ -1537,6 +1540,12 @@ CGuiScreenMiniMenu::AddRewardVehicle( Reward* pReward )
 //        GetCheatInputSystem()->IsCheatEnabled( CHEAT_ID_UNLOCK_CARDS ) ||
         GetCheatInputSystem()->IsCheatEnabled( CHEAT_ID_UNLOCK_VEHICLES ) )
     {
+#ifdef RAD_MOD_FILES
+        if( m_numUnlockedVehicles >= MAX_NUM_VEHICLES )
+        {
+            return;     // mods with more rewards
+        }
+#endif
         rAssert( m_numUnlockedVehicles < MAX_NUM_VEHICLES );
 
         m_unlockedVehicles[ m_numUnlockedVehicles ] = pReward;
@@ -1551,9 +1560,16 @@ CGuiScreenMiniMenu::PrepareVehicleSelections()
     {
         Reward* pReward = NULL;
 
+#ifdef RAD_MOD_FILES
+        // mods' quest rewards (CustomRewardQuestSupport) included
+        for( int i = 0; i < GetRewardsManager()->GetNumRewards( level ); i++ )
+        {
+            pReward = GetRewardsManager()->GetRewardAt( level, i );
+#else
         for( int i = Reward::eBlank + 1; i < Reward::NUM_QUESTS; i++ )
         {
             pReward = GetRewardsManager()->GetReward( level, static_cast<Reward::eQuestType>( i ) );
+#endif
             if( pReward != NULL )
             {
                 if( pReward->GetRewardType() == Reward::ALT_PLAYERCAR )

@@ -642,6 +642,13 @@ if(WIN32 AND NOT ANDROID)
 	endif()
 endif()
 
+target_sources(${SRR2_TARGET} PRIVATE
+    meta/modtriggeractions.cpp
+    mission/charactersheet/modstatstotals.cpp
+    mission/conditions/modconditions.cpp
+    mission/modscript.cpp
+    mission/objectives/modobjectives.cpp
+    mission/rewards/modrewardquests.cpp)
 target_link_libraries(${SRR2_TARGET}
 	${SDL_LIBRARY}
 	choreo

@@ -31,6 +31,33 @@
   2. Copy all the files from the PC version of the game (without mods, the original version) into folder SimpsonsHitRun
   3. Install the apk and play
 
+  **Optional PC mods (Quest and PCVR):** put `.lmlm` packages or extracted
+  mod folders in `Mods` beside the game data. Open **Mods** in the main menu.
+  Use Up/Down to select a mod and A to toggle it. Press Right to grab a row,
+  move it with Up/Down, then press A to drop or B to undo the move. B outside
+  move mode discards the draft. Select **Apply and Restart** to save. From
+  the first row, Up jumps directly to the apply button.
+
+  You can also edit `Mods/enabled.txt` manually and restart. For example:
+
+  ```text
+  MyCars
+  OtherMod.lmlm
+  ```
+
+  The first entry takes priority. Use the exact folder name, e.g.
+  `Mods/MyCars/CustomFiles/art/...`. Packages must be uncompressed LSPA v5
+  under 4 GiB. Check `Mods/load.log` for unsupported requirements.
+  The loader supports `CustomFiles`, `PathRedirections`, `OccludedPath` and
+  `AdditionalFiles`, Lua 5.4 file handlers, `ModSettings.ini`, `CustomLimits.ini`,
+  and selected mission, vehicle, audio, video and shader extensions.
+  `RequiredMod` searches `Mods` by `InternalName`. Explicit entries have file
+  priority; dependency scripts start first. Missing dependencies and cycles
+  are logged. Main mods use `ModSaves/<InternalName>/`.
+  Windows DLLs and some launcher APIs are unsupported. Large conversions
+  remain unverified. Remove `enabled.txt` and restart to disable mods.
+  Based on [hit-and-run-linux](https://github.com/zeropaulsy/hit-and-run-linux/tree/74b44812a315d1ab55c458aadd6c397968bcf609).
+
   ## Project Status
 
   The port is actively developed. Core gameplay, VR rendering, menus, HUD, and controller support have been adapted for Quest 3. PCVR development has started; see the [PCVR port plan](docs/PCVR_PORT_PLAN.md).

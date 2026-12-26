@@ -65,6 +65,7 @@
   #define LOGI(...) do { std::printf(__VA_ARGS__); std::printf("\n"); std::fflush(stdout); } while(0)
   #define LOGE(...) do { std::printf(__VA_ARGS__); std::printf("\n"); std::fflush(stdout); } while(0)
 #endif
+#include <shar_mods.h>
 
 //===========================================================================
 // Global Data, Local Data, Local Classes
@@ -774,7 +775,7 @@ CGuiScreen::SetSlidingEnabled( eScreenEffect slideType, bool enable )
 void
 CGuiScreen::SetIrisWipeEnabled( bool enable, bool autoOpenIris )
 {
-    if( enable )
+    if( enable && m_irisController && m_p3dIris )
     {
         m_screenFX |= SCREEN_FX_IRIS;
 
@@ -838,6 +839,18 @@ CGuiScreen::StartTransitionAnimation( int startFrame,
 #endif
 
     if( m_ignoreControllerInputs )
+    {
+        return;
+    }
+
+    // Linux port: Mod Launcher NoMainMenuCameraAnimations: the front end's 3D scene keeps its camera (no transition
+    // animation between menu screens)
+    static int noCameraAnimations = -1;
+    if( noCameraAnimations == -1 )
+    {
+        noCameraAnimations = shar_ModHackRequired( "NoMainMenuCameraAnimations" ) ? 1 : 0;
+    }
+    if( noCameraAnimations )
     {
         return;
     }

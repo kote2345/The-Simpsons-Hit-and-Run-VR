@@ -17,6 +17,7 @@
 #include <debug/profiler.h> // for the Profiler
 #include <radmath/radmath.hpp> // for rmt::Vector 
 #include <memory/srrmemory.h>
+#include <shar_mods.h>
 #if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
 #include <vr/openxrmanager.h>
 #endif
@@ -53,6 +54,9 @@
 #include <mission/gameplaymanager.h>
 
 #include <worldsim/vehiclecentral.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>    // Linux port: mods (AdditionalScriptFunctionality)
+#endif
 
 // in meters, how much to translate spawn & remove radii forward 
 // in the direction of the camera lookat
@@ -130,7 +134,7 @@ void PedestrianManager::InitDefaultModelGroups()
     // CharacterManager::PreLoad and GamePlayManager::LoadBlahBlah,
     // cuz GamePlayManager will want to parse the level script which 
     // will register the modelgroups... 
-    for( int i=0; i<PedestrianManager::MAX_MODEL_GROUPS; i++ )
+    for( int i=0; i<PedestrianManager::GetMaxModelGroups(); i++ )
     {
         mModelGroups[i].numModels = 4;
         mModelGroups[i].models[0].Init( "male1", 5 );
@@ -249,6 +253,14 @@ BEGIN_PROFILE( "Pedestrian Manager" );
     avatar->GetPosition(pPos);
     avatar->GetVelocity(pVel);
     pSpeed = avatar->GetSpeedMps();
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's camera objective with SetObjUseCameraPosition: spawn around the camera
+    if( ModScript::SpawnCenter( pPos ) )
+    {
+        pVel.Set( 0.0f, 0.0f, 0.0f );
+        pSpeed = 0.0f;
+    }
+#endif
     /*
     SuperCam* superCam = ::GetSuperCamManager()->GetSCC(0)->GetActiveSuperCam();
     rAssert( superCam != NULL );
@@ -507,6 +519,7 @@ PedestrianManager::PedestrianManager() :
     mNumActiveModels( 0 ),
     mAllowAdd( true )
 {
+    mModelGroups = new ModelGroup[ GetMaxModelGroups() ];
     // check some stuff once per compile..
     rAssert( PedestrianManager::ADD_RADIUS > 0 ); 
     rAssert( PedestrianManager::REMOVE_RADIUS > 0 );
@@ -534,9 +547,24 @@ PedestrianManager::PedestrianManager() :
     }
 }
 
+int PedestrianManager::GetMaxModelGroups( void )
+{
+    static int limit = 0;
+    if( limit == 0 )
+    {
+        limit = shar_ModLimit( "Pedestrians", "GroupLimit", MAX_MODEL_GROUPS );
+        if( limit < MAX_MODEL_GROUPS )
+        {
+            limit = MAX_MODEL_GROUPS;
+        }
+    }
+    return limit;
+}
+
 PedestrianManager::~PedestrianManager()
 {
     GetEventManager()->RemoveAll( this );
+    delete[] mModelGroups;
 
     int i;
     for( i=0; i<PedestrianManager::MAX_PEDESTRIANS; i++ )
@@ -721,7 +749,7 @@ bool PedestrianManager::ActivatePed( PathSegment* segment, rmt::Vector spawnPos 
     }
 
     VehicleCentral* vc = GetVehicleCentral();
-    for( int i=0; i<VehicleCentral::MAX_ACTIVE_VEHICLES; i++ )
+    for( int i=0; i<VehicleCentral::GetMaxActiveVehicles(); i++ )
     {
         Vehicle* v = vc->GetVehicle(i);
         if( v )
@@ -1096,7 +1124,12 @@ void PedestrianManager::UnregisterAllModels()
 
 void PedestrianManager::SwitchModelGroup( int toGroupID )
 {
-    rAssert( 0 <= toGroupID && toGroupID < PedestrianManager::MAX_MODEL_GROUPS );
+    rAssert( 0 <= toGroupID && toGroupID < PedestrianManager::GetMaxModelGroups() );
+    // Linux port: the original indexed past the groups
+    if( toGroupID < 0 || toGroupID >= PedestrianManager::GetMaxModelGroups() )
+    {
+        return;
+    }
 #ifdef RAD_DEBUG
     CheckModelCounts();
 #endif 
@@ -1162,8 +1195,13 @@ int PedestrianManager::GetModelIDByName( const char* name )
 
 void PedestrianManager::SetModelGroup( int groupID, const ModelGroup& group )
 {
-    rAssert( 0 <= groupID && groupID < PedestrianManager::MAX_MODEL_GROUPS );
+    rAssert( 0 <= groupID && groupID < PedestrianManager::GetMaxModelGroups() );
     rAssert( 0 <= group.numModels && group.numModels <= PedestrianManager::MAX_MODELS );
+    // Linux port: the original wrote past the groups (a level script defining more than the limit)
+    if( groupID < 0 || groupID >= PedestrianManager::GetMaxModelGroups() )
+    {
+        return;
+    }
 
     mModelGroups[groupID].numModels = group.numModels;
 

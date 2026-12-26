@@ -25,6 +25,7 @@
 
 #include <radprofiler.hpp>
 #include "binkrenderstrategy.hpp"
+#include <shar_mods.h>
 
 extern bool inLoop;
 
@@ -146,8 +147,6 @@ void radMovieRenderStrategyBink::UnlockDestination( void )
 void radMovieRenderStrategyBink::ChangeParameters( unsigned int width, unsigned int height )
 {
     rAssert( width > 0 && height > 0 );
-    rAssert( width <= ( unsigned int ) p3d::display->GetWidth( ) );
-    rAssert( height <= ( unsigned int ) p3d::display->GetHeight( ) );
 
     //
     // Only allocate things if the width or height has changed
@@ -175,8 +174,28 @@ void radMovieRenderStrategyBink::ChangeParameters( unsigned int width, unsigned 
 
         // How many tiles will this movie require?
 
-        unsigned int horizontalTiles = ( width / RMV_TEXTURE_MAX_TEX_DIM ) + 1;
-        unsigned int verticalTiles = ( height / RMV_TEXTURE_MAX_TEX_DIM ) + 1;
+        unsigned int tileWidth = RMV_TEXTURE_MAX_TEX_DIM;
+        unsigned int tileHeight = RMV_TEXTURE_MAX_TEX_DIM;
+        if (shar_ModHackRequired("CustomVideoResolutionSupport"))
+        {
+            int w = shar_ModConfigInt("CustomVideoResolutionSupport.ini", "Miscellaneous", "SegmentWidth", tileWidth);
+            int h = shar_ModConfigInt("CustomVideoResolutionSupport.ini", "Miscellaneous", "SegmentHeight", tileHeight);
+            if (w >= 32 && w <= 4096) tileWidth = w;
+            if (h >= 32 && h <= 4096) tileHeight = h;
+        }
+        unsigned int horizontalTiles = (width + tileWidth - 1) / tileWidth;
+        unsigned int verticalTiles = (height + tileHeight - 1) / tileHeight;
+        if (horizontalTiles * verticalTiles > RMV_MAX_NUM_TILES)
+        {
+            tileWidth = width;
+            tileHeight = height;
+            horizontalTiles = verticalTiles = 1;
+        }
+        for (unsigned i = horizontalTiles * verticalTiles; i < m_NumTiles; ++i)
+        {
+            m_pTile[i].m_pTexture->Release();
+            m_pTile[i].m_pTexture = NULL;
+        }
         m_NumTiles = horizontalTiles * verticalTiles;
         rAssert( m_NumTiles <= RMV_MAX_NUM_TILES );
 
@@ -205,7 +224,7 @@ void radMovieRenderStrategyBink::ChangeParameters( unsigned int width, unsigned 
                 #if RAD_VITAGL
                 bool wasTextureCreated = m_pTile[ tileIndex ].m_pTexture->Create( m_MovieWidth, m_MovieHeight, RMV_TEXTURE_BITDEPTH, 0, 0, PDDI_TEXTYPE_YUV );
                 #elif RAD_WIN32
-                bool wasTextureCreated = m_pTile[ tileIndex ].m_pTexture->Create( RMV_TEXTURE_MAX_TEX_DIM, RMV_TEXTURE_MAX_TEX_DIM, RMV_TEXTURE_BITDEPTH, 8, 0, PDDI_TEXTYPE_RGB );
+                bool wasTextureCreated = m_pTile[ tileIndex ].m_pTexture->Create( tileWidth, tileHeight, RMV_TEXTURE_BITDEPTH, 8, 0, PDDI_TEXTYPE_RGB );
                 #elif RAD_XBOX
                 bool wasTextureCreated = m_pTile[ tileIndex ].m_pTexture->Create( m_MovieWidth, m_MovieHeight, RMV_TEXTURE_BITDEPTH, 0, 0, PDDI_TEXTYPE_LINEAR );
                 #elif RAD_GAMECUBE
@@ -214,26 +233,10 @@ void radMovieRenderStrategyBink::ChangeParameters( unsigned int width, unsigned 
 
                 rAssert( wasTextureCreated == true );
 
-                m_pTile[ tileIndex ].m_PosX = x * RMV_TEXTURE_MAX_TEX_DIM;
-                m_pTile[ tileIndex ].m_PosY = y * RMV_TEXTURE_MAX_TEX_DIM;
-                
-                if( ( x + 1 ) * RMV_TEXTURE_MAX_TEX_DIM > m_MovieWidth )
-                {
-                    m_pTile[ tileIndex ].m_Width = m_MovieWidth % RMV_TEXTURE_MAX_TEX_DIM;
-                }
-                else
-                {
-                    m_pTile[ tileIndex ].m_Width = RMV_TEXTURE_MAX_TEX_DIM;
-                }
-
-                if( ( y + 1 ) * RMV_TEXTURE_MAX_TEX_DIM > m_MovieHeight )
-                {
-                    m_pTile[ tileIndex ].m_Height = m_MovieHeight % RMV_TEXTURE_MAX_TEX_DIM;
-                }
-                else
-                {
-                    m_pTile[ tileIndex ].m_Height = RMV_TEXTURE_MAX_TEX_DIM;
-                }
+                m_pTile[tileIndex].m_PosX = x * tileWidth;
+                m_pTile[tileIndex].m_PosY = y * tileHeight;
+                m_pTile[tileIndex].m_Width = x + 1 == horizontalTiles ? width - x * tileWidth : tileWidth;
+                m_pTile[tileIndex].m_Height = y + 1 == verticalTiles ? height - y * tileHeight : tileHeight;
 
                 tileIndex++;
             }

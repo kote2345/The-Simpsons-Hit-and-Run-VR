@@ -15,6 +15,7 @@
 // Foundation Tech
 #include <radmath/radmath.hpp>
 #include <raddebug.hpp>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <p3d/utility.hpp>
@@ -28,6 +29,7 @@
 #include <worldsim/redbrick/vehicle.h>
 #include <worldsim/vehiclecentral.h>
 #include <worldsim/traffic/trafficmanager.h>
+#include <shar_modtraffic.h>
 #include <worldsim/character/character.h>
 #include <worldsim/avatarmanager.h>
 #include <worldsim/avatar.h>
@@ -141,7 +143,13 @@ void ParkedCarManager::HandleEvent( EventEnum id, void* pEventData )
                 //Allocate the max num of parked cars among these locators.
                 unsigned int i;
                 unsigned int allocated = 0;
-                for ( i = 0; i < mNumLocators && i < max && allocated < mNumCarTypes - mNumParkedCars; ++i )
+                // Linux port: CustomTrafficSupport AllocatedCars is also the most parked cars in the level
+                SharModTrafficSettings mod;
+                shar_ModTrafficSettings( GetGameplayManager()->GetCurrentLevelIndex(), &mod );
+                unsigned int most = mod.allocatedCars != SHAR_MODTRAFFIC_UNSET && mod.allocatedCars >= 0.0f
+                                  ? static_cast< unsigned int >( mod.allocatedCars ) : mNumCarTypes;
+                for ( i = 0; i < mNumLocators && i < max && allocated < mNumCarTypes - mNumParkedCars &&
+                             mNumParkedCars < most; ++i )
                 {
                     unsigned int which = rand() % mNumLocators;
                     if ( !(mLocators[ which ]->GetFlag( Locator::ACTIVE )) )
@@ -192,7 +200,7 @@ void ParkedCarManager::HandleEvent( EventEnum id, void* pEventData )
                         {
                             //Assign a new random colour
                             pddiColour colour;
-                            TrafficManager::GetInstance()->GenerateRandomColour( colour );
+                            TrafficManager::GetInstance()->GenerateRandomColour( colour, car->GetName() ); // Linux port: per-car colours
                             car->mGeometryVehicle->SetTrafficBodyColour( colour );
 
                             int added = GetVehicleCentral()->AddVehicleToActiveList( car );
@@ -476,7 +484,7 @@ void ParkedCarManager::HandleEvent( EventEnum id, void* pEventData )
                 if( avatar->IsInCar() )
                 {
                     rAssert( avatar->GetVehicle() );
-                    rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle()->mVehicleID ) );
+                    rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle() ) );
 
                     avatar->SetVehicle( v );
 
@@ -541,6 +549,16 @@ void ParkedCarManager::FindParkedCarInfo( Vehicle* v, ParkedCarInfo*& info, bool
 //=============================================================================
 void ParkedCarManager::OnProcessRequestsComplete( void* pUserData )
 {
+    mFreeCarLoading = false;
+
+    // Linux port: RemoveFreeCar took the locator while this car was loading: nowhere to put it
+    if ( mFreeCarLocator == NULL )
+    {
+        mFreeCar.mLoadedZoneUID = 0;
+        p3d::inventory->RemoveSectionElements( FREE_CAR_SECTION );
+        return;
+    }
+
     if ( mFreeCar.mLoadedZoneUID != static_cast< tUID >( 0 ) )
     {
         //Create the car.
@@ -578,11 +596,18 @@ void ParkedCarManager::AddCarType( const char* name )
     }
     else
     {
-        rAssert( mNumCarTypes < MAX_DIFFERENT_CARS );
+        rAssert( mNumCarTypes < MAX_MOD_CARS ); // Linux port: was MAX_DIFFERENT_CARS
     }
 #endif
 
     rAssert( strlen( name ) < MAX_CAR_NAME_LEN );
+
+    // Linux port: a mod's traffic groups plus AddParkedCar can pass the array (5 in the original)
+    if ( !CommandLineOptions::Get( CLO_PARKED_CAR_TEST ) && mNumCarTypes >= MAX_MOD_CARS )
+    {
+        fprintf( stderr, "mods: more than %d parked car types, %s ignored\n", MAX_MOD_CARS, name );
+        return;
+    }
 
     HeapMgr()->PushHeap( GMA_LEVEL_OTHER );
 
@@ -712,8 +737,12 @@ void ParkedCarManager::AddFreeCar( const char* name, CarStartLocator* loc )
     
    
     
-    if ( mFreeCar.mCar == NULL )
+    // Linux port: not while one is loading either. A second free car (a mod's map can queue two, FCM's triggers) took
+    // over its name, so the first load's callback looked for a model that wasn't loaded and crashed in GetArt.
+    if ( mFreeCar.mCar == NULL && !mFreeCarLoading )
     {
+        mFreeCarLoading = true;
+
         unsigned int nameLen = strlen( name ) > MAX_CAR_NAME_LEN ? MAX_CAR_NAME_LEN : strlen( name );
         strncpy( mFreeCar.mName, name, nameLen );
         mFreeCar.mName[ nameLen ] = '\0';
@@ -828,7 +857,8 @@ ParkedCarManager::ParkedCarManager() :
     mNumParkedCars( 0 ),
     mNumLocators( 0 ),
     mLoadingZoneUID( 0 ),
-    mFreeCarLocator( NULL )
+    mFreeCarLocator( NULL ),
+    mFreeCarLoading( false )
 {
     GetEventManager()->AddListener( this, EVENT_DUMP_DYNA_SECTION );
     GetEventManager()->AddListener( this, EVENT_DYNAMIC_ZONE_LOAD_ENDED );
@@ -841,7 +871,7 @@ ParkedCarManager::ParkedCarManager() :
     }
     else
     {
-        mParkedCars = new ParkedCarInfo[ MAX_DIFFERENT_CARS ];
+        mParkedCars = new ParkedCarInfo[ MAX_MOD_CARS ]; // Linux port: room for mods' AddParkedCar
     }
 
     //We want an inventory section for the car

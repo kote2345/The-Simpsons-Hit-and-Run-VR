@@ -48,7 +48,7 @@
 #ifdef RAD_MOVIEPLAYER_USE_BINK
 #define RMV_MAX_NUM_TILES 9
 #else
-#define RMV_MAX_NUM_TILES 1
+#define RMV_MAX_NUM_TILES 256
 #endif // RAD_XBOX
 
 //=============================================================================

@@ -231,6 +231,7 @@ void FeScreen::Display()
 
     // render all screen objects
     FeOwner::Display();
+    if(drawModal) drawModal(modalContext);
 
     p3d::stack->Pop();
     p3d::pddi->PopState( PDDI_STATE_RENDER );

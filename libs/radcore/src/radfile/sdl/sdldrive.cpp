@@ -1,3 +1,6 @@
+#ifdef RAD_MOD_FILES
+#include <modstream.h>
+#endif
 //=============================================================================
 // Copyright (c) 2002 Radical Games Ltd.  All rights reserved.
 //=============================================================================
@@ -28,6 +31,39 @@
 #include "sdldrive.hpp"
 #include <string>
 #include <SDL.h>
+#if defined(RAD_MOD_FILES) && SDL_MAJOR_VERSION < 3
+namespace
+{
+ModStream* View(SDL_RWops* rw) { return static_cast<ModStream*>(rw->hidden.unknown.data1); }
+Sint64 SDLCALL ModSize(SDL_RWops* rw) { return View(rw)->Size(); }
+Sint64 SDLCALL ModSeek(SDL_RWops* rw, Sint64 offset, int whence) { return View(rw)->Seek(offset, whence); }
+size_t SDLCALL ModRead(SDL_RWops* rw, void* dest, size_t size, size_t count)
+{
+    return View(rw)->Read(dest, size, count);
+}
+size_t SDLCALL ModWrite(SDL_RWops*, const void*, size_t, size_t) { return 0; }
+int SDLCALL ModClose(SDL_RWops* rw)
+{
+    delete View(rw);
+    SDL_FreeRW(rw);
+    return 0;
+}
+SDL_RWops* OpenModStream(const SharModFile& file)
+{
+    auto* view = new ModStream(file);
+    SDL_RWops* rw = view->Seek(0, SEEK_SET) == 0 ? SDL_AllocRW() : nullptr;
+    if (!rw) { delete view; return nullptr; }
+    rw->type = SDL_RWOPS_UNKNOWN;
+    rw->hidden.unknown.data1 = view;
+    rw->size = ModSize;
+    rw->seek = ModSeek;
+    rw->read = ModRead;
+    rw->write = ModWrite;
+    rw->close = ModClose;
+    return rw;
+}
+}
+#endif
 #if SDL_MAJOR_VERSION < 3
 #ifdef WIN32
 #include <direct.h>
@@ -501,7 +537,15 @@ radDrive::CompletionStatus radSdlDrive::OpenFile
 
 
 #if SDL_MAJOR_VERSION < 3
-    *pHandle = SDL_RWFromFile(fullName, createFlags);
+#ifdef RAD_MOD_FILES
+    SharModFile mod;
+    if (!writeAccess && flags == OpenExisting && shar_ModConsume(fileName, &mod))
+    {
+        *pHandle = OpenModStream(mod);
+    }
+    else
+#endif
+        *pHandle = SDL_RWFromFile(fullName, createFlags);
 #else
 #if defined(RAD_ANDROID) && defined(RAD_DEBUG)
         LOGI("OpenFile FAILED: fullName='%s' errno=%d (%s) SDL_GetError='%s'",

@@ -41,6 +41,7 @@ class Text
     virtual public BoundedDrawable
 {
     public:
+        virtual void AddHardCodedString( const char* string ) = 0;
         
         // Switches back to the colour defined in the text style.
         virtual void RestoreDefaultColour() = 0;        

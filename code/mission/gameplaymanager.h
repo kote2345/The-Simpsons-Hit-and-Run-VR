@@ -490,7 +490,7 @@ protected:
 
     GameTypeEnum mGameType;
 
-    char mPostLevelFMV[ 13 ]; // Force 8.3 naming.
+    char mPostLevelFMV[128];
     bool mIrisClosed : 1;
     bool mFadedToBlack : 1;
     bool mWaitingOnFMV : 1;

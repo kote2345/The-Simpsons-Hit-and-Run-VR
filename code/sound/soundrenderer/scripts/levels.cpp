@@ -9,13 +9,17 @@ void daSoundRenderingManager::RunLevelSoundScripts( void )
     SoundLoader* loader = GetSoundManager()->GetSoundLoader();
     SetCurrentNameSpace( GetSoundNamespace() );
     loader->SetCurrentCluster( SC_LEVEL_SUBURBS );
+    if(!RunModSoundScript("suburbs")) {
     #include "suburbs.inl"
+    }
     loader->SetCurrentCluster( SC_LEVEL_DOWNTOWN );
     #include "downtown.inl"
     loader->SetCurrentCluster( SC_LEVEL_SEASIDE );
     #include "seaside.inl"
     loader->SetCurrentCluster( SC_LEVEL1 );
+    if(!RunModSoundScript("level1")) {
     #include "level1.inl"
+    }
     loader->SetCurrentCluster( SC_LEVEL2 );
     #include "level2.inl"
     loader->SetCurrentCluster( SC_LEVEL3 );

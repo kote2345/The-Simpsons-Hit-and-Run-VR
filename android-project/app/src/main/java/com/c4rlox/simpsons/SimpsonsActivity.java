@@ -14,6 +14,16 @@ import org.libsdl.app.SDLActivity;
 public class SimpsonsActivity extends SDLActivity {
     private static final int STORAGE_PERMISSION_REQUEST = 1001;
     private boolean storagePermissionRequested;
+    private final android.os.Binder gameLifetime = new android.os.Binder();
+
+    public void restartWithMods() {
+        runOnUiThread(() -> {
+            Bundle extras = new Bundle();
+            extras.putBinder("gameLifetime", gameLifetime);
+            startActivity(new Intent(this, ModRestartActivity.class).putExtras(extras));
+            finish();
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

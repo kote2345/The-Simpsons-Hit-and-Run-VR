@@ -35,6 +35,7 @@
 #include <memory/createheap.h>
 #include <memory/srrmemory.h>
 #include <memory/memoryutilities.h>
+#include <shar_mods.h>
 
 #include <cheats/cheatinputsystem.h>
 
@@ -617,6 +618,10 @@ void PrintOutOfMemoryMessage( void* userData, radMemoryAllocator heap, const uns
         textDisplay->Release();
     }
 
+#ifdef RAD_MOD_FILES
+    fprintf( stderr, "OUT OF MEMORY: heap %s, %s, %s, %s\n", HeapNames[ heapEnum ], freeMemoryString, largestBlockString,
+             lastAllocationStr );  // Linux port: the screen above may never show
+#endif
     rReleaseBreak();
 
 #ifndef RAD_GAMECUBE
@@ -1708,7 +1713,15 @@ void HeapManager::PrepareHeapsStartup ()
     // The temporary heap.
     // This heap is for temporary allocations that happen during loading, to prevent fragmentation.
     //
-    CreateHeap( GMA_TEMP, static_cast<unsigned int>(HS_TEMP * MB * FUDGE) );
+    // Linux port: the collision manager's areas live here (sim::CollisionManager::SetNbArea, ~14 KB each: object,
+    // pair and collision lists); mods raising CustomLimits [CollisionIndices] VehicleLimit / CharacterLimit get room
+    // for their extra areas (WorldPhysicsManager::InitCollisionManager), plus slack: what is left between them fragments
+    int extraAreas = shar_ModLimit( "CollisionIndices", "VehicleLimit", 15 ) - 15 +
+                     shar_ModLimit( "CollisionIndices", "CharacterLimit", 18 ) - 18;
+    unsigned int extraTemp = extraAreas > 0 ? extraAreas * 16 * 1024 + 256 * 1024 : 0;
+    // CustomLimits.ini [Heaps] TempSize (MB) replaces the size
+    float tempSize = shar_ModLimitFloat( "Heaps", "TempSize", HS_TEMP );
+    CreateHeap( GMA_TEMP, static_cast<unsigned int>(tempSize * MB * FUDGE) + extraTemp );
 
     // The persistent heap.
     // This heap holds everything that is allocated at the beginning of the game and never gets freed.
@@ -1951,7 +1964,8 @@ void HeapManager::PrepareHeapsInGame ()
     DestroyHeapA( GMA_LEVEL_MOVIE );
 
     DestroyHeapA( GMA_LEVEL_HUD );
-    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(HS_LEVEL_HUD * FUDGE * MB) );
+    // Linux port: CustomLimits.ini [Heaps] LevelHUDNormalGameSize (MB) replaces the size
+    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(shar_ModLimitFloat( "Heaps", "LevelHUDNormalGameSize", HS_LEVEL_HUD ) * FUDGE * MB) );
 
 #ifdef USE_CHAR_GAG_HEAP
     CreateHeap( GMA_CHARS_AND_GAGS, static_cast<unsigned int>(1.3f * MB) );
@@ -1977,7 +1991,8 @@ void HeapManager::PrepareHeapsSuperSprint ()
     const float FUDGE = GetFudgeFactor ();
 
     DestroyHeapA( GMA_LEVEL_HUD );
-    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(HS_MINIGAME_HUD * FUDGE * MB) );
+    // Linux port: CustomLimits.ini [Heaps] LevelHUDBonusGameSize (MB) replaces the size
+    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(shar_ModLimitFloat( "Heaps", "LevelHUDBonusGameSize", HS_MINIGAME_HUD ) * FUDGE * MB) );
 
     if (CommandLineOptions::Get( CLO_NO_HEAPS ))
     {
@@ -2006,7 +2021,8 @@ void HeapManager::PrepareHeapsSuperSprint ()
 //    s_pIRadMemoryHeapLevelOther->AddRef ();
 //    radMemoryRegisterAllocator (GMA_LEVEL_OTHER, GMA_LEVEL, s_pIRadMemoryHeapLevelOther);
 
-    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(HS_MINIGAME_HUD * FUDGE * MB) );
+    // Linux port: CustomLimits.ini [Heaps] LevelHUDBonusGameSize (MB) replaces the size
+    CreateHeap( GMA_LEVEL_HUD, static_cast<unsigned int>(shar_ModLimitFloat( "Heaps", "LevelHUDBonusGameSize", HS_MINIGAME_HUD ) * FUDGE * MB) );
 
 //    rReleaseString ("Creating Heap: MISSION\n");
 //    s_pIRadMemoryHeapLevelMission = radMemoryCreateDougLeaHeap ( static_cast<unsigned int>(HS_MINIGAME_MISSION * FUDGE * MB), GMA_LEVEL, "Mission" );

@@ -43,6 +43,9 @@ class Screen
     virtual public Drawable
 {
     public:
+        // Draw modal content last in the same per-eye GUI pass.
+        void (*drawModal)(void*) = nullptr;
+        void* modalContext = nullptr;
 
         //reload a screen
         virtual void Reload() = 0;

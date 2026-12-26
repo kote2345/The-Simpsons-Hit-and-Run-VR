@@ -10,8 +10,12 @@ void daSoundRenderingManager::RunSoundEffectScripts( void )
     GetSoundManager()->GetSoundLoader()->SetCurrentCluster( SC_ALWAYS_LOADED );
     #include "frontend.inl"
     #include "collide.inl"
+    if(!RunModSoundScript("carsound")) {
     #include "carsound.inl"
+    }
+    if(!RunModSoundScript("world")) {
     #include "world.inl"
+    }
     GetSoundManager()->GetSoundLoader()->SetCurrentCluster( SC_INGAME );
     #include "positionalsounds.inl"
 }

@@ -1,3 +1,4 @@
+#include <shar_mods.h>
 #ifndef RAD_PS2
 
 //nv:  Send me to hell for this - the ps2 code lies below this big #ifndef
@@ -1970,13 +1971,15 @@ tBillboardQuadGroupLoader::LoadQuad(tChunkFile* f, tEntityStore* store)
 //////////////////////////////////////////////////////////////////////////
 BillboardQuadManager::BillboardQuadManager()
 {
-    mpBBQGs.Allocate(25);
-    mpBBQGs.AddUse(25);
+    const int groups = shar_ModLimit("Billboards", "QuadGroupLimit", 25);
+    const int quads = shar_ModLimit("Billboards", "QuadLimit", 100);
+    mpBBQGs.Allocate(groups);
+    mpBBQGs.AddUse(groups);
     for(int i=0; i<mpBBQGs.mSize-1;i++)
     {
         mpBBQGs[i] = new tBillboardQuadGroup();
         mpBBQGs[i]->AddRef();
-        mpBBQGs[i]->mTempQuads.Allocate(100);
+        mpBBQGs[i]->mTempQuads.Allocate(quads);
     }
     mpBBQGs.ClearUse();
     sCollectPass = true;
@@ -2037,6 +2040,9 @@ void BillboardQuadManager::Add(tBillboardQuadGroup* ipBBQG)
 #include <p3d/camera.hpp>
 #include <p3d/matrixstack.hpp>
 #include <p3d/billboardobject.hpp>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 #include <pddi/pddiext.hpp>
 
 //for memcpy
@@ -3544,13 +3550,15 @@ tBillboardQuad* tBillboardQuadGroupLoader::LoadQuad(tChunkFile* f, tEntityStore*
 //////////////////////////////////////////////////////////////////////////
 BillboardQuadManager::BillboardQuadManager()
 {
-    mpBBQGs.Allocate(25);
-    mpBBQGs.AddUse(25);
+    const int groups = shar_ModLimit("Billboards", "QuadGroupLimit", 25);
+    const int quads = shar_ModLimit("Billboards", "QuadLimit", 100);
+    mpBBQGs.Allocate(groups);
+    mpBBQGs.AddUse(groups);
     for(int i=0; i<mpBBQGs.mSize-1;i++)
     {
         mpBBQGs[i] = new tBillboardQuadGroup();
         mpBBQGs[i]->AddRef();
-        mpBBQGs[i]->mTempQuads.Allocate(100);
+        mpBBQGs[i]->mTempQuads.Allocate(quads);
     }
     mpBBQGs.ClearUse();
     sCollectPass = true;

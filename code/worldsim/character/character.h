@@ -13,6 +13,9 @@
 
 #include <ai/sequencer/task.h>
 #include <p3d/p3dtypes.hpp>
+#ifdef RAD_MOD_FILES
+#include <worldsim/character/modseat.h>
+#endif
 #include <events/eventenum.h>
 #include <events/eventmanager.h>
 #include <radmath/radmath.hpp>
@@ -368,6 +371,20 @@ public: // MEMBERS
     void SetIsLisa(bool b) { mIsLisa = b; }
     void SetIsMarge(bool b) { mIsMarge = b; }
 
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's vehicle passenger (AdditionalScriptFunctionality): sits in its car's InCar state at this
+    // car-space position (a joint of the car), facing this way, instead of the driver's or passenger's seat
+    void SetModSeat( const rmt::Vector& position, float facing ) { mHasModSeat = true; mModSeatPosition = position; mModSeatFacing = facing; }
+    bool HasModSeat() const { return mHasModSeat; }
+    const rmt::Vector& GetModSeatPosition() const { return mModSeatPosition; }
+    float GetModSeatFacing() const { return mModSeatFacing; }
+    // its animation, scale, ... (modseat.h)
+    typedef ::ModSeatSettings ModSeatSettings;
+    void SetModSeatSettings( const ModSeatSettings& settings ) { mModSeatSettings = settings; }
+    const ModSeatSettings& GetModSeatSettings() const { return mModSeatSettings; }
+    float& ModSeatLastVelocityY() { return mModSeatLastVelocityY; }    // the car's, for bobbing
+#endif
+
     void SnapToGround(void);
 
     unsigned GetActiveFrame(void) { return mIntersectFrame; }
@@ -614,6 +631,13 @@ private: // MEMBERS
 
     bool mIsLisa;
     bool mIsMarge;
+#ifdef RAD_MOD_FILES
+    bool mHasModSeat;
+    rmt::Vector mModSeatPosition;
+    float mModSeatFacing;
+    ModSeatSettings mModSeatSettings;
+    float mModSeatLastVelocityY;
+#endif
 
     rmt::Vector mLastGoodPosOverStatic;
     

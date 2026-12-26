@@ -93,6 +93,9 @@
 #include <Layer.h>
 #include <Page.h>
 #include <Screen.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 
 
 #if defined(RAD_ANDROID)
@@ -614,12 +617,24 @@ void CGuiManagerInGame::HandleMessage
                 m_promptSaveBeforeQuit = false;
                 m_quitAndReload = false;
 #else
+#ifdef RAD_MOD_FILES
+                // Linux port: mods' NoSavedGames hack: on to the next level without asking to save
+                if( shar_ModHackRequired( "NoSavedGames" ) )
+                {
+                    m_promptSaveBeforeQuit = false;
+                }
+                else
+                {
+#endif
                 this->DisplayPrompt( PROMPT_CONFIRM_SAVE_BEFORE_QUIT,
                                      this,
                                      PROMPT_TYPE_YES_NO,
                                      false );
 
                 break;
+#ifdef RAD_MOD_FILES
+                }
+#endif
 #endif // RAD_DEMO
             }
             else
@@ -831,6 +846,9 @@ void CGuiManagerInGame::HandleMessage
             GetGameplayContext()->PauseAllButPresentation( true );
 
             m_promptSaveBeforeQuit = true;
+#ifdef RAD_MOD_FILES
+            m_promptSaveBeforeQuit = !shar_ModHackRequired( "NoSavedGames" );    // Linux port: mods' NoSavedGames hack
+#endif
 
             break;
         }

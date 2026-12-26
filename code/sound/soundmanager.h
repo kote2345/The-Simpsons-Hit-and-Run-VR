@@ -186,6 +186,9 @@ class SoundManager : public EventListener,
         //
         void RestartSupersprintMusic();
 
+        // Linux port: a music event of the current composition by name (MusicPlayer::ModTriggerEventByName)
+        bool ModTriggerMusicEvent( const char* name );
+
         // Surround sound control
         void SetSoundMode( SoundMode mode );
         SoundMode GetSoundMode();
@@ -224,6 +227,10 @@ class SoundManager : public EventListener,
         // Option menu stinger stuff
         //
         void PlayCarOptionMenuStinger();
+#ifdef RAD_MOD_FILES
+        // Linux port: a mod's one-shot sound effect by resource name (AdditionalScriptFunctionality)
+        void PlayModSound( const char* resource );
+#endif
         void PlayDialogueOptionMenuStinger();
         void PlayMusicOptionMenuStinger();
         void PlaySfxOptionMenuStinger();

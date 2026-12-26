@@ -103,6 +103,7 @@
 #ifdef DEBUGWATCH
 #include <radmemorymonitor.hpp>
 #include <worldsim/worldphysicsmanager.h>
+#include <shar_mods.h>
 #endif
 
 
@@ -123,6 +124,7 @@
   #define LOGI(...) do { std::printf(__VA_ARGS__); std::printf("\n"); std::fflush(stdout); } while(0)
   #define LOGE(...) do { std::printf(__VA_ARGS__); std::printf("\n"); std::fflush(stdout); } while(0)
 #endif
+void radMovieUpdateVideoTextures();
 //******************************************************************************
 //
 // Global Data, Local Data, Local Classes
@@ -570,6 +572,7 @@ void RenderManager::ContextUpdate( unsigned int iElapsedTime )
         TransitionMoodLighting( iElapsedTime );
     }
 
+
     BEGIN_PROFILE( "Begin Frame" );
     p3d::context->BeginFrame();
     END_PROFILE( "Begin Frame" );
@@ -779,6 +782,7 @@ void RenderManager::ContextUpdate( unsigned int iElapsedTime )
         TransitionMoodLighting(iElapsedTime);
     }
 
+    radMovieUpdateVideoTextures();
     bool xrFrame = false;
 #if defined(RAD_ANDROID)
     static bool xrInitializationAttempted = false;
@@ -2356,7 +2360,8 @@ RenderManager::RenderManager() :
     mEnableMotionBlur( false ),
     mBlurAlpha( 0 )
 {
-   mEntityDeletionList.Allocate(5000);
+   // Linux port: mods can raise it (CustomLimits.ini [Miscellaneous] DeletedEntityLimit)
+   mEntityDeletionList.Allocate( shar_ModLimit( "Miscellaneous", "DeletedEntityLimit", 5000 ) );
 #ifdef DEBUGWATCH
    radDbgWatchAddUnsignedInt( &mDebugRenderTime, "Debug Render All Layers micros", "RenderManager", NULL, NULL );
    radDbgWatchAddUnsignedInt( &mDebugSwapTime, "Debug Render Swap micros", "RenderManager", NULL, NULL );

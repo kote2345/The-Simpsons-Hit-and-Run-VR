@@ -5,6 +5,7 @@
 #include <pddi/base/basecontext.hpp>
 #include <pddi/gles/decompress.hpp>
 #include <vr/vulkan/openxr_vulkan_context.h>
+#include <shar_mods.h>
 #include <vr/openxrmanager.h>
 #include <pddi/vulkan/vktexture_resource.h>
 
@@ -885,6 +886,7 @@ class VulkanShader final : public pddiShader
 public:
     explicit VulkanShader(const char* shaderName) : name(shaderName ? shaderName : "simple")
     {
+        if(name=="refract" && shar_ModHackRequired("RefractionShaderSupport")) refractBlend=1;
         if(name=="layeredlmap")
         {
             materialMode=3;
@@ -973,6 +975,8 @@ public:
     {
         if(param==PDDI_SP_ALPHACOMPARE_THRESHOLD) alphaRef=value;
         else if(param==PDDI_SP_SHININESS) shininess=value;
+        else if(param==PDDI_SP_REFRACTINDEX) refractIndex=value;
+        else if(param==PDDI_SP_REFRACTBLEND) refractBlend=value;
         return true;
     }
     bool SetColour(unsigned param, pddiColour value) override
@@ -986,6 +990,7 @@ public:
         }
         else if(param==PDDI_SP_SPECULAR) specular=value;
         else if(param==PDDI_SP_ENVBLEND) environmentBlend=value;
+        else if(param==PDDI_SP_REFRACTCOLOUR) refractTint=value;
         return true;
     }
     bool SetVector(unsigned, const rmt::Vector&) override { return true; }
@@ -1003,6 +1008,11 @@ public:
     void FillMaterialState(SharOpenXR::VulkanMaterialState* result) const
     {
         result->shaderClass=shaderClass;
+        result->refractIndex=refractIndex;
+        result->refractBlend=refractBlend;
+        result->refractTint[0]=refractTint.Red()/255.f;
+        result->refractTint[1]=refractTint.Green()/255.f;
+        result->refractTint[2]=refractTint.Blue()/255.f;
         result->blendMode=blendMode; result->twoSided=twoSided;
         result->alphaTest=alphaTest; result->alphaRef=alphaRef;
         result->alphaCompare=alphaCompare;
@@ -1111,6 +1121,8 @@ private:
     pddiColour emissive=pddiColour(0,0,0,255);
     pddiColour specular=pddiColour(0,0,0,255);
     pddiColour environmentBlend=pddiColour(128,128,128,128);
+    float refractIndex=10, refractBlend=0;
+    pddiColour refractTint=pddiColour(255,255,255,255);
 };
 
 struct VulkanVertex

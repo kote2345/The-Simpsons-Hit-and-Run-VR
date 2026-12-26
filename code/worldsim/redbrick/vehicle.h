@@ -22,6 +22,9 @@
 #include <constants/vehicleenum.h>
 #include <presentation/gui/utility/hudmap.h>
 #include <radmath/radmath.hpp>
+#ifdef RAD_MOD_FILES
+#include <worldsim/character/modseat.h>
+#endif
 #include <render/DSG/InstDynaPhysDSG.h>
 #include <render/IntersectManager/IntersectManager.h> // For terrain type enumeration.
 
@@ -147,6 +150,37 @@ public:
     //This is which type of vehicle it is.
     VehicleEnum::VehicleID mVehicleID;
     void AssignEnumBasedOnName();
+#ifdef RAD_MOD_FILES
+    // Linux port: Mod Launcher CustomCarSupport settings for this car (port/compat/shar_modcars.h); NULL = none
+    const struct SharModCar* mModCar;
+    bool mModHusk;  // made by the husk pool as a mod's Husk= car
+    // AdditionalScriptFunctionality: SetStageVehicleAbductable (-1 = the car's own), SetStageVehicleReset (whether
+    // its AI resets it onto the road when stuck or flipped; -1 = the AI type's rule), SetStageVehicleNoDestroyedJumpOut
+    int mModAbductable;
+    int mModReset;
+    bool mModNoDestroyedJumpOut;
+    // its CON file's AddVehicleCharacter passengers (seated by code/mission/modscript.cpp)
+    enum { MAX_MOD_CHARACTERS = 4 };
+    ModVehicleCharacter mModCharacters[ MAX_MOD_CHARACTERS ];
+    int mNumModCharacters;
+    // its CON file's SetConditionalParameter: a drawable shown, or the car having doors / a high roof, while any of
+    // the conditions on it holds (vehicle health = hit points in [min, max]; level = min, from 1)
+    struct ModConditional
+    {
+        enum Param { DRAWABLE, HAS_DOORS, HIGH_ROOF } param;
+        tUID drawable;
+        enum Condition { HEALTH, LEVEL } condition;
+        float min, max;
+    };
+    enum { MAX_MOD_CONDITIONALS = 8 };
+    ModConditional mModConditionals[ MAX_MOD_CONDITIONALS ];
+    int mNumModConditionals;
+    void UpdateModConditionals();
+    float mModWheelieXOffset;   // SetWheelieOffsetX
+    unsigned int GetModRefCount() const { return m_refCount; }  // the traffic manager frees only cars nobody else holds
+#endif
+    // a husk: huskA (the only one the game had), or a mod's (CustomCarSupport Husk=/IsHusk=)
+    bool IsHuskModel() const;
 
 
     // vehicle event stuff
@@ -646,6 +680,11 @@ public:
     bool mDamperShouldNotPullDown[4];
 
     SuspensionJointDriver* mSuspensionJointDrivers[4];
+#ifdef RAD_MOD_FILES
+    // CustomCarSupport [FakeWheel] joints
+    class FakeWheelJointDriver* mFakeWheelDrivers[ 8 ];
+    int mNumFakeWheelDrivers;
+#endif
    
     int mWheelToJointIndexMapping[4];
     int* mJointIndexToWheelMapping;

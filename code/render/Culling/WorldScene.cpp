@@ -1,3 +1,5 @@
+#include <shar_mods.h>
+#include <memory/srrmemory.h>
 #include <render/Culling/WorldScene.h>
 #if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
 #include <vr/openxrmanager.h>
@@ -160,7 +162,8 @@ WorldScene::WorldScene()
     mpStaticTree(NULL)
 {
     GetEventManager()->AddListener(this,(EventEnum)(EVENT_LOCATOR+LocatorEvent::FAR_PLANE));
-    mDrawDist = 200.0f;
+    // Linux port: mods can change it (CustomLimits.ini [TreeNodes] DrawDistance)
+    mDrawDist = shar_ModLimitFloat( "TreeNodes", "DrawDistance", 200.0f );
 
     // VR marks a substantially wider frustum than the original renderer.
     // Keep s2alloc vectors from reallocating while a streamed scene is being
@@ -385,7 +388,7 @@ void WorldScene::HandleEvent( EventEnum id, void* pEventData )
             }
             else //exit 
             {
-                mDrawDist = 200.0f;
+                mDrawDist = shar_ModLimitFloat( "TreeNodes", "DrawDistance", 200.0f );
             }
         }
         return;
@@ -608,8 +611,12 @@ void WorldScene::GenerateSpatialReps()
    }
 
    //temporary to ignore weird bounding values
-   mStaticTreeWalker.rBBox().mBounds.mMin.y = -200.0f;
-   mStaticTreeWalker.rBBox().mBounds.mMax.y = 100.0f;
+   // Linux port: mods can change them (CustomLimits.ini [TreeNodes] BoundsMinimumY / BoundsMaximumY; left blank:
+   // the k-d tree's own value)
+   if( !shar_ModLimitBlank( "TreeNodes", "BoundsMinimumY" ) )
+      mStaticTreeWalker.rBBox().mBounds.mMin.y = shar_ModLimitFloat( "TreeNodes", "BoundsMinimumY", -200.0f );
+   if( !shar_ModLimitBlank( "TreeNodes", "BoundsMaximumY" ) )
+      mStaticTreeWalker.rBBox().mBounds.mMax.y = shar_ModLimitFloat( "TreeNodes", "BoundsMaximumY", 100.0f );
    mStaticTreeWalker.BuildBBoxes(mStaticTreeWalker.rBBox());
 
    PopulateStaticTree();
@@ -1981,6 +1988,22 @@ void WorldScene::GenerateStaticTree()
    mStaticTreeWalker.SetToRoot( *mpStaticTree );*/
 }
 ////////////////////////////////////////////////////////////////////
+// Linux port: DynamicTreeNodeEntityLimits. A tree node's list holds what the art reserved for it (plus the root's
+// margins); a mod's world can place more there. The list grows (level heap) instead of the object being left out
+// of the tree, which made it invisible while its collision stayed.
+////////////////////////////////////////////////////////////////////
+template< class A, class T > static bool AddGrowing( A& irArray, T ipVal )
+{
+   if( irArray.mUseSize >= irArray.mSize )     // grown first: Add asserts when full in debug builds
+   {
+      HeapMgr()->PushHeap( GMA_LEVEL_OTHER );
+      irArray.Grow();
+      HeapMgr()->PopHeap( GMA_LEVEL_OTHER );
+   }
+   irArray.Add( ipVal );
+   return true;
+}
+////////////////////////////////////////////////////////////////////
 // TODO: this can be per-function templatized for all member types
 ////////////////////////////////////////////////////////////////////
 void WorldScene::PopulateStaticTree()
@@ -2033,7 +2056,7 @@ void WorldScene::Place( IntersectDSG* ipIntersectDSG )
    //mStaticTreeWalker.Place( (ISpatialProxyAA&)DrawableSP, mStaticEntities[i] );
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mIntersectElems.Add(ipIntersectDSG);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mIntersectElems.Add(ipIntersectDSG);
+   AddGrowing( pSpatialNode->mIntersectElems, ipIntersectDSG );
    ipIntersectDSG->mpSpatialNode = pSpatialNode;
 }
 //////////////////////////////////////////////////////////////////////////
@@ -2060,7 +2083,7 @@ void WorldScene::Place(    StaticEntityDSG*  ipStaticEntity )
    if(! pSpatialNode->mSEntityElems.Add(ipStaticEntity))
    {
        pSpatialNode = &(mStaticTreeWalker.rIthNode(0));
-       if( ! pSpatialNode->mSEntityElems.Add(ipStaticEntity) )
+       if( ! AddGrowing( pSpatialNode->mSEntityElems, ipStaticEntity ) )
        {
            rTuneAssert(false);
        }
@@ -2094,7 +2117,7 @@ void WorldScene::Place(      StaticPhysDSG*    ipStaticPhys )
    //mStaticTreeWalker.Place( (ISpatialProxyAA&)DrawableSP, mStaticEntities[i] );
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mSPhysElems.Add(ipStaticPhys);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mSPhysElems.Add(ipStaticPhys);
+   AddGrowing( pSpatialNode->mSPhysElems, ipStaticPhys );
    ipStaticPhys->mpSpatialNode = pSpatialNode;
 
 }
@@ -2121,7 +2144,7 @@ void WorldScene::Place( DynaPhysDSG*      ipDynaPhys )
    if(! pSpatialNode->mDPhysElems.Add(ipDynaPhys))
    {
        pSpatialNode = &(mStaticTreeWalker.rIthNode(0));
-       if( ! pSpatialNode->mDPhysElems.Add(ipDynaPhys) )
+       if( ! AddGrowing( pSpatialNode->mDPhysElems, ipDynaPhys ) )
        {
            rTuneAssert(false);
        }
@@ -2154,7 +2177,7 @@ void WorldScene::Place( FenceEntityDSG*      ipFence )
    
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mFenceElems.Add(ipFence);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mFenceElems.Add(ipFence);
+   AddGrowing( pSpatialNode->mFenceElems, ipFence );
    ipFence->mpSpatialNode = pSpatialNode;
 }
 //////////////////////////////////////////////////////////////////////////
@@ -2180,7 +2203,7 @@ void WorldScene::Place( AnimCollisionEntityDSG* ipAnimColl )
    if(! pSpatialNode->mAnimCollElems.Add(ipAnimColl))
    {
        pSpatialNode = &(mStaticTreeWalker.rIthNode(0));
-       if( ! pSpatialNode->mAnimCollElems.Add(ipAnimColl) )
+       if( ! AddGrowing( pSpatialNode->mAnimCollElems, ipAnimColl ) )
        {
            rTuneAssert(false);
        }
@@ -2220,7 +2243,7 @@ void WorldScene::Place( AnimEntityDSG* ipAnim )
    if(! pSpatialNode->mAnimElems.Add(ipAnim))
    {
        pSpatialNode = &(mStaticTreeWalker.rIthNode(0));
-       if( ! pSpatialNode->mAnimElems.Add(ipAnim) )
+       if( ! AddGrowing( pSpatialNode->mAnimElems, ipAnim ) )
        {
            rTuneAssert(false);
        }
@@ -2250,7 +2273,7 @@ void WorldScene::Place( TriggerVolume*           ipTriggerVolume )
    
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mTrigVolElems.Add(ipTriggerVolume);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mTrigVolElems.Add(ipTriggerVolume);
+   AddGrowing( pSpatialNode->mTrigVolElems, ipTriggerVolume );
    ipTriggerVolume->mpSpatialNode = pSpatialNode;
 }
 
@@ -2270,7 +2293,7 @@ void WorldScene::Place( RoadSegment*           ipRoadSegment )
    
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mRoadSegmentElems.Add(ipRoadSegment);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mRoadSegmentElems.Add(ipRoadSegment);
+   AddGrowing( pSpatialNode->mRoadSegmentElems, ipRoadSegment );
    ipRoadSegment->mpSpatialNode = pSpatialNode;
 }
 
@@ -2290,7 +2313,7 @@ void WorldScene::Place( PathSegment*           ipPathSegment )
    
    //mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP).mPathSegmentElems.Add(ipPathSegment);
    SpatialNode* pSpatialNode = &(mStaticTreeWalker.rSeekNode((ISpatialProxyAA&)DrawableSP));
-   pSpatialNode->mPathSegmentElems.Add(ipPathSegment);
+   AddGrowing( pSpatialNode->mPathSegmentElems, ipPathSegment );
    ipPathSegment->mpSpatialNode = pSpatialNode;
 }
 

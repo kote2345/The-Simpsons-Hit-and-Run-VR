@@ -35,6 +35,11 @@
 #include <radfile.hpp>
 #include <raddebugwatch.hpp>
 #include <radtime.hpp>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#include <mission/charactersheet/charactersheetmanager.h>
+#include <stdio.h>
+#endif
 
 #ifdef RAD_PS2
     #include <radstring.hpp>
@@ -432,6 +437,9 @@ GameDataManager::LoadGame( unsigned int slot, GameDataLoadCallback* callback, co
 									slot );
 	else
 		strcpy( filename, load_filename ); // filename is passed in for xbox
+#ifdef RAD_MOD_FILES
+    shar_ModSidecarPath(m_modSidecar, sizeof(m_modSidecar), filename);
+#endif
     IRadDrive* currentDrive = GetMemoryCardManager()->GetCurrentDrive();
     rAssert( currentDrive );
 #ifndef RAD_WIN32
@@ -477,6 +485,13 @@ radFileError GameDataManager::DeleteGame( const char *fileName,
 {
 	rAssert(m_currentFileOperation == FILE_OP_NONE);
 	m_currentFileOperation = FILE_OP_DELETE;
+#ifdef RAD_MOD_FILES
+    {
+        char sidecar[ 512 ];
+        snprintf( sidecar, sizeof( sidecar ), "%s.mods", fileName );
+        remove( sidecar );
+    }
+#endif
 	
 	IRadDrive* currentDrive = GetMemoryCardManager()->GetCurrentDrive();
 
@@ -560,6 +575,9 @@ GameDataManager::SaveGame( unsigned int slot, GameDataSaveCallback* callback )
     this->FormatSavedGameFilename( filename,
                                    sizeof( filename ),
                                    slot );
+#ifdef RAD_MOD_FILES
+    shar_ModSidecarPath(m_modSidecar, sizeof(m_modSidecar), filename);
+#endif
 
 	IRadDrive* currentDrive = GetMemoryCardManager()->GetCurrentDrive();
 	rAssert( currentDrive );
@@ -883,6 +901,10 @@ GameDataManager::FormatSavedGameFilename( char* filename,
 
 #ifdef RAD_XBOX
     sprintf( filename, "Saved Game (Slot %d)", slot + 1 );
+#elif defined( RAD_MOD_FILES )
+    // Linux port: a main mod keeps its own saved games, as with the Mod Launcher (port/compat/shar_mods.h)
+    const char* modSaves = shar_ModSaveDir( );
+    snprintf( filename, filenameLength, "%s%sSave%d", modSaves ? modSaves : "", modSaves ? "/" : "", slot + 1 );
 #else
     sprintf( filename, "%sSave%d", PS2_FILENAME_PREFIX, slot + 1 );
 #endif
@@ -918,6 +940,12 @@ GameDataManager::OnFileOperationsComplete( void* pUserData )
             m_radFile = NULL;
 
             bool loadOK = this->LoadAllData();
+#ifdef RAD_MOD_FILES
+            if( loadOK )
+            {
+                GetCharacterSheetManager()->ModExtraRead( m_modSidecar );
+            }
+#endif
             if( loadOK )
             {
 #ifdef ENABLE_MINIMUM_LOAD_SAVE_TIME
@@ -990,6 +1018,12 @@ GameDataManager::OnFileOperationsComplete( void* pUserData )
             m_radFile->Release();
             m_radFile = NULL;
 
+#ifdef RAD_MOD_FILES
+            if( !GetCharacterSheetManager()->ModExtraWrite( m_modSidecar ) )
+            {
+                remove( m_modSidecar );     // a stale one from an earlier save in this slot
+            }
+#endif
 #ifdef ENABLE_MINIMUM_LOAD_SAVE_TIME
             m_currentFileOperation = FILE_OP_SAVE_COMPLETED;
 #else

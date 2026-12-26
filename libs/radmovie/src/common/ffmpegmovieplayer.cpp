@@ -33,6 +33,7 @@
 #include <radmath/radmath.hpp>
 #include "radmoviefile.hpp"
 #include "ffmpegmovieplayer.hpp"
+#include "modvideo.hpp"
 #include "audiodatasource.hpp"
 
 #include <vector>
@@ -440,21 +441,13 @@ void radMoviePlayer::Load( const char * pVideoFileName, unsigned int audioTrackI
         swr_free(&m_pSwrCtx);
         avcodec_free_context(&m_pVideoCtx);
         avcodec_free_context(&m_pAudioCtx);
-        avformat_close_input(&m_pFormatCtx);
+        CloseModVideo(&m_pFormatCtx);
         SetState(IRadMoviePlayer2::NoData);
     };
     m_pFormatCtx = avformat_alloc_context();
     if(!m_pFormatCtx){failLoad(AVERROR(ENOMEM),"allocate format");return;}
 
-    FILE* f = fopen( moviePath, "rb" );
-    if( !f )
-    {
-        failLoad(AVERROR(errno),"open file");
-        return;
-    }
-    fclose( f );
-
-    {const int error=avformat_open_input( &m_pFormatCtx, moviePath, NULL, NULL );if(error<0){failLoad(error,"avformat_open_input");return;}}
+    {const int error=OpenModVideo(&m_pFormatCtx,pVideoFileName,moviePath);if(error<0){failLoad(error,"avformat_open_input");return;}}
     {const int error=avformat_find_stream_info( m_pFormatCtx, NULL );if(error<0){failLoad(error,"avformat_find_stream_info");return;}}
 
     const AVCodec* pVideoCodec = NULL;
@@ -584,8 +577,8 @@ void radMoviePlayer::Unload( void )
         av_frame_free( &m_pAudioFrame );
         avcodec_free_context( &m_pVideoCtx );
         avcodec_free_context( &m_pAudioCtx );
-        avformat_close_input( &m_pFormatCtx );
-        avformat_free_context( m_pFormatCtx );
+        av_freep(&m_TilePixels);
+        CloseModVideo( &m_pFormatCtx );
 
         m_refIRadStopwatch->Stop( );
         m_refIRadStopwatch->Reset( );
@@ -781,6 +774,7 @@ void radMoviePlayer::Service( void ) {
                         // them all up with the freshly decoded data
 
                         IRadMovieRenderStrategy::LockedDestination dest;
+                        bool converted = false;
 
                         while (m_refIRadMovieRenderStrategy->LockNextDestination(&dest) > 0) {
                             uint8_t *pDest = (uint8_t *) dest.m_pDest;
@@ -793,12 +787,28 @@ void radMoviePlayer::Service( void ) {
                             memcpy( pDest, m_pVideoFrame->data[2], m_pVideoFrame->linesize[2] * m_pVideoFrame->height / 2 );
 #else
 
-                            // If one of these copies fail, we'll have to skip this frame
-                            // and not iterate the loop
-                            if (sws_scale(m_pSwsCtx,
-                                          m_pVideoFrame->data, m_pVideoFrame->linesize,
-                                          dest.m_SrcPosY, m_pVideoFrame->height - dest.m_SrcPosY,
-                                          &pDest, &dest.m_DestPitch) >= 0)
+                            const int width = m_pVideoFrame->width, height = m_pVideoFrame->height;
+                            const bool tiled = dest.m_Width != width || dest.m_Height != height;
+                            if (tiled && !m_TilePixels)
+                                m_TilePixels = static_cast<uint8_t*>(av_malloc(size_t(width) * height * 4 + 64));
+                            if (!converted && (!tiled || m_TilePixels))
+                            {
+                                uint8_t* planes[4] = {tiled ? m_TilePixels : pDest};
+                                int pitches[4] = {tiled ? width * 4 : dest.m_DestPitch};
+                                converted = sws_scale(m_pSwsCtx, m_pVideoFrame->data, m_pVideoFrame->linesize,
+                                                      0, height, planes, pitches) == height;
+                            }
+                            if (converted && tiled)
+                            {
+                                const uint8_t* src = m_TilePixels + 4 * (dest.m_SrcPosY * width + dest.m_SrcPosX);
+                                for (unsigned row = 0; row < dest.m_Height; ++row)
+                                {
+                                    memcpy(pDest, src, dest.m_Width * 4);
+                                    pDest += dest.m_DestPitch;
+                                    src += width * 4;
+                                }
+                            }
+                            if (converted)
 #endif
                             {
                                 AVRational tb = m_pFormatCtx->streams[m_VideoTrackIndex]->time_base;

@@ -40,6 +40,9 @@ class Locator;
 class ZoneEventLocator;
 class CarStartLocator;
 class SafeZone;
+#ifdef RAD_MOD_FILES
+struct ModStage;
+#endif
 
 
 
@@ -495,7 +498,7 @@ private:
 
     bool mShowStageComplete : 1;
     bool mCountdownEnabled  : 1;
-    char mHUDIconImage[ 16 ];
+    char mHUDIconImage[ 256 ];
 
     bool mIrisAtEnd;
     bool mFadeOutAtEnd;
@@ -511,6 +514,16 @@ private:
 
     bool mAllowMissionAbort : 1;
     int mResetCounter;
+
+#ifdef RAD_MOD_FILES
+public:
+    // Linux port: a mod's stage settings (AdditionalScriptFunctionality, code/mission/modscript.cpp); NULL when the
+    // script set none. Owned by the stage.
+    ModStage* GetModStage() const { return mModStage; }
+    void SetModStage( ModStage* mod ) { mModStage = mod; }
+private:
+    ModStage* mModStage;
+#endif
 
 };
 
@@ -693,8 +706,11 @@ inline int MissionStage::GetStartMessageIndex()
 //=============================================================================
 inline void MissionStage::SetHUDIcon( const char* name )
 {
-    sprintf( mHUDIconImage, "%s.png", name );
-    rAssert( strlen( mHUDIconImage ) < sizeof( mHUDIconImage ) );
+    const int length = snprintf( mHUDIconImage, sizeof( mHUDIconImage ), "%s.png", name );
+    if( length < 0 || static_cast<size_t>( length ) >= sizeof( mHUDIconImage ) )
+    {
+        mHUDIconImage[ 0 ] = '\0';
+    }
 }
 
 //=============================================================================

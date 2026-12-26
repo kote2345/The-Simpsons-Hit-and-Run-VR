@@ -63,6 +63,9 @@
 #include <mission/gameplaymanager.h>
 #include <mission/objectives/missionobjective.h>
 #include <Screen.h>
+#ifdef RAD_MOD_FILES
+#include <shar_modbonus.h>
+#endif
 
 
 
@@ -454,7 +457,8 @@ void PresentationManager::PlayFMV( const char* FileName,
 #else
     strcpy( pEvent->fileName, "movies/" );
 #endif
-    strcat( pEvent->fileName, FileName );
+    const size_t prefixLength = strlen(pEvent->fileName);
+    snprintf(pEvent->fileName + prefixLength, sizeof(pEvent->fileName) - prefixLength, "%s", FileName);
     pEvent->SetRenderLayer( RenderEnums::PresentationSlot );
     pEvent->SetAutoPlay( true );
 
@@ -1382,6 +1386,24 @@ void PresentationManager::ReplaceMissionBriefingBitmap( const tName& conversatio
 {
     const tName& name = conversationCharacterName;
 
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' CustomBonusMissionSupport [StartBitmaps] / [StartBitmapsL<n>]
+    const char* modBitmap = NULL;
+    const char* modHost = NULL;
+    for( int i = 0; ( modBitmap = shar_ModBonusStartBitmapAt( GetGameplayManager()->GetCurrentLevelIndex(), i, &modHost ) ) != NULL; i++ )
+    {
+        if( tName::MakeUID( modHost ) == name.GetUID() )
+        {
+            break;
+        }
+    }
+    if( modBitmap != NULL )
+    {
+        CGuiScreenMissionLoad::SetBitmapName( modBitmap );
+        CGuiScreenMissionLoad::ClearBitmap();
+    }
+    else
+#endif
     //
     // These are for the race missions
     //

@@ -62,6 +62,11 @@ public:
 
     void SetCheatEnabled( eCheatID cheatID, bool enable );
     bool IsCheatEnabled( eCheatID cheatID ) const;
+#ifdef RAD_MOD_FILES
+    // Linux port: SetStageEnabledCheats (mods' AdditionalScriptFunctionality): on while a stage runs, beside the
+    // player's own
+    void SetModStageCheats( CHEATBITMASK cheats ) { s_modStageCheats = cheats; }
+#endif
     void DisableAllCheats();
 
     void ReceiveInputs( eCheatInput* cheatInputs,
@@ -93,6 +98,9 @@ private:
     unsigned int m_activatedBitMask;
 
     static CHEATBITMASK s_cheatsEnabled;
+#ifdef RAD_MOD_FILES
+    static CHEATBITMASK s_modStageCheats;
+#endif
     CheatsDB* m_cheatsDB;
 
     CheatInputHandler* m_cheatInputHandler;

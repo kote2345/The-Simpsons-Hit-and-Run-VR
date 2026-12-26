@@ -58,6 +58,11 @@ struct radSoundRsdFileDataSource
 
 		void _StateOpeningFile( void );
 		void _StateReadingHeader( void );
+        void _StateReadingOgg();
+        struct radOggDecoder* m_pOgg = nullptr;
+        unsigned char* m_pOggData = nullptr;
+        unsigned int m_OggInitialPos = 0;
+        IRadSoundHalAudioFormat::SizeType m_OggInitialPosUnits = IRadSoundHalAudioFormat::Frames;
 		void _StateIdle( void );
 		void _StateReadingData( void );
 
@@ -67,7 +72,7 @@ struct radSoundRsdFileDataSource
 
 		struct StateInfo
 		{
-			enum State { NONE, INITIALIZED, OPENING_FILE, FILE_ERROR, READING_HEADER, IDLE, READING_DATA } m_State;
+			enum State { NONE, INITIALIZED, OPENING_FILE, FILE_ERROR, READING_HEADER, READING_OGG, IDLE, READING_DATA } m_State;
 
 			union
 			{

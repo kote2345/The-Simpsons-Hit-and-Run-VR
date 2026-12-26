@@ -36,6 +36,13 @@ if(WIN32 OR ANDROID)
 endif()
 
 add_library(radsound STATIC ${RADSOUND_SOURCES})
+target_sources(radsound PRIVATE src/radsound/oggdecoder.cpp)
+if(ANDROID)
+    target_link_libraries(radsound PRIVATE ffmpeg::headers ffmpeg::libavcodec.so
+        ffmpeg::libavformat.so ffmpeg::libavutil.so ffmpeg::libswresample.so)
+elseif(NOT WIN32)
+    target_link_libraries(radsound PRIVATE PkgConfig::FFmpeg)
+endif()
 
 target_include_directories(radsound
 	PUBLIC "inc/"

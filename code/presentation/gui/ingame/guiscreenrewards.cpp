@@ -47,6 +47,15 @@ extern void ScroobySetVrRewardObjects(Scrooby::Pure3dObject*,Scrooby::Pure3dObje
 #include <raddebug.hpp> // Foundation
 
 #include <string.h>
+#ifdef RAD_MOD_FILES
+#include <mission/rewards/modrewardquests.h>
+#include <shar_mods.h>
+#include <shar_modshops.h>
+#include <meta/actioneventlocator.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <modstrings.h>
+#endif
 
 //===========================================================================
 // Global Data, Local Data, Local Classes
@@ -64,6 +73,72 @@ const float LIGHT_OPEN_CLOSE_TRANSITION_TIME = 500.0f; // in msec
 
 const char* PHONE_BOOTH_3DMODEL_CARS_DIR = "art\\frontend\\dynaload\\cars\\";
 const char* PHONE_BOOTH_2DMODEL_CARS_DIR = "art\\frontend\\dynaload\\images\\cars2D\\";
+
+#ifdef RAD_MOD_FILES
+const PhoneBooth3DConfig& GetPhoneBooth3DConfig()
+{
+    static PhoneBooth3DConfig s_config;
+    static bool s_read = false;
+    if( !s_read )
+    {
+        s_read = true;
+        s_config.enabled = false;
+        strcpy( s_config.backgroundPath, "art\\frontend\\scrooby\\resource\\pure3d\\rewardbg.p3d" );
+        s_config.radius = 3.6f;
+        s_config.darkenLockedCars = false;
+        s_config.fullScreen = true;
+
+        char* text = shar_ModConfig( "3DPhoneBoothPreviewSupport.ini" );
+        if( text != NULL )
+        {
+            s_config.enabled = true;
+            for( char* line = strtok( text, "\r\n" ); line != NULL; line = strtok( NULL, "\r\n" ) )
+            {
+                char* eq = strchr( line, '=' );
+                if( eq == NULL || *line == '[' )
+                {
+                    continue;
+                }
+                *eq = '\0';
+                char* key = line;
+                char* value = eq + 1;
+                while( *key == ' ' || *key == '\t' ) key++;
+                for( char* e = eq - 1; e >= key && ( *e == ' ' || *e == '\t' ); e-- ) *e = '\0';
+                while( *value == ' ' || *value == '\t' ) value++;
+                if( strcasecmp( key, "BackgroundPath" ) == 0 )
+                {
+                    // the docs write the path with doubled backslashes
+                    int n = 0;
+                    for( const char* c = value; *c != '\0' && n < static_cast< int >( sizeof( s_config.backgroundPath ) ) - 1; c++ )
+                    {
+                        if( ( *c == '\\' || *c == '/' ) && n > 0 && s_config.backgroundPath[ n - 1 ] == '\\' )
+                        {
+                            continue;
+                        }
+                        s_config.backgroundPath[ n++ ] = ( *c == '/' ) ? '\\' : *c;
+                    }
+                    while( n > 0 && ( s_config.backgroundPath[ n - 1 ] == ' ' || s_config.backgroundPath[ n - 1 ] == '"' ) ) n--;
+                    s_config.backgroundPath[ n ] = '\0';
+                }
+                else if( strcasecmp( key, "Radius" ) == 0 )
+                {
+                    s_config.radius = static_cast< float >( atof( value ) );
+                }
+                else if( strcasecmp( key, "DarkenLockedCars" ) == 0 )
+                {
+                    s_config.darkenLockedCars = atoi( value ) != 0;
+                }
+                else if( strcasecmp( key, "FullScreen" ) == 0 )
+                {
+                    s_config.fullScreen = atoi( value ) != 0;
+                }
+            }
+            free( text );
+        }
+    }
+    return s_config;
+}
+#endif
 
 //===========================================================================
 // PhoneBoothStars::
@@ -114,6 +189,177 @@ PhoneBoothStars::SetNumStars( float numStars )
 }
 
 
+#ifdef RAD_MOD_FILES
+//===========================================================================
+// IGuiScreenRewards::ApplyModShop
+static int ModShopLocatorMatch( const char* selectorLocator, void* context )
+{
+    return context != NULL && static_cast< ActionEventLocator* >( context )->IsNamed( selectorLocator ) ? 1 : 0;
+}
+
+//===========================================================================
+// Description: Mod Launcher CustomShopSupport <PhoneBooth> / <SkinShop> (port/compat/shar_modshops.h) for the
+//              booth or shop whose menu this is: drops the game's items an IncludedItems list leaves out or
+//              ExcludedItems names, adds the FreeItems (always unlocked; skipName, the skin being worn, is left
+//              out) and, with HideLocked, drops locked items while one is unlocked. A list left empty keeps the
+//              game's own (the screens assert on an empty menu).
+//
+// Return:      the new number of preview objects
+//
+//===========================================================================
+int
+IGuiScreenRewards::ApplyModShop( PreviewObject* previewObjects,
+                                 int numPreviewObjects,
+                                 int maxPreviewObjects,
+                                 int shopKind,
+                                 const char* skipName )
+{
+    const SharShop* shop = shar_ModShop( shopKind,
+                                         GetGameplayManager()->GetCurrentLevelIndex() + 1,
+                                         ModShopLocatorMatch, shar_ModShopCurrent( shopKind ) );
+    if( shop == NULL )
+    {
+        return numPreviewObjects;
+    }
+
+    PreviewObject original[ MAX_NUM_PREVIEW_VEHICLES ];
+    rAssert( numPreviewObjects <= MAX_NUM_PREVIEW_VEHICLES );
+    memcpy( original, previewObjects, numPreviewObjects * sizeof( PreviewObject ) );
+    const int numOriginal = numPreviewObjects;
+
+    int kept = 0;
+    for( int i = 0; i < numPreviewObjects; i++ )
+    {
+        const char* name = previewObjects[ i ].name;
+        if( ( shop->hasIncluded && !shar_ModShopHas( shop->included, shop->numIncluded, name ) ) ||
+            shar_ModShopHas( shop->excluded, shop->numExcluded, name ) ||
+            shar_ModShopHas( shop->free, shop->numFree, name ) )
+        {
+            continue;
+        }
+        if( kept != i )
+        {
+            previewObjects[ kept ] = previewObjects[ i ];
+        }
+        kept++;
+    }
+    numPreviewObjects = kept;
+
+    // the free items, as unlocked copies of the game's reward of that name where there is one (its file, repair
+    // cost and quest type: bonus-mission cars get their driver's dialogue)
+    //
+    static Reward s_freeRewards[ 2 ][ SHAR_SHOP_MAX_ITEMS ];
+    for( int i = 0; i < shop->numFree && numPreviewObjects < maxPreviewObjects; i++ )
+    {
+        const SharShopItem& item = shop->free[ i ];
+        if( skipName != NULL && strcasecmp( item.name, skipName ) == 0 )
+        {
+            continue;
+        }
+
+        Reward* gameReward = NULL;
+        RewardsManager* rm = GetRewardsManager();
+        for( int level = 0; level < RenderEnums::numLevels && gameReward == NULL; level++ )
+        {
+            for( int q = 0; q < rm->GetNumRewards( level ) && gameReward == NULL; q++ )
+            {
+                Reward* r = rm->GetRewardAt( level, q );
+                if( r != NULL && strcasecmp( r->GetName(), item.name ) == 0 )
+                {
+                    gameReward = r;
+                }
+            }
+            for( int s = Merchandise::SELLER_INTERIOR; s <= Merchandise::SELLER_GIL && gameReward == NULL; s++ )
+            {
+                Merchandise::eSellerType seller = static_cast< Merchandise::eSellerType >( s );
+                for( Merchandise* m = rm->FindFirstMerchandise( level, seller ); m != NULL; m = rm->FindNextMerchandise( level, seller ) )
+                {
+                    if( strcasecmp( m->GetName(), item.name ) == 0 )
+                    {
+                        gameReward = m;
+                        break;
+                    }
+                }
+            }
+        }
+
+        Reward& reward = s_freeRewards[ shopKind ][ i ];
+        char buffer[ 128 ];
+        strncpy( buffer, item.name, 15 );
+        buffer[ 15 ] = '\0';
+        reward.SetName( buffer );
+        if( item.path[ 0 ] != '\0' )
+        {
+            strncpy( buffer, item.path, 63 );
+        }
+        else if( gameReward != NULL )
+        {
+            strncpy( buffer, gameReward->GetFile(), 63 );
+        }
+        else
+        {
+            snprintf( buffer, sizeof( buffer ), shopKind == SHAR_SHOP_PHONE_BOOTH ? "art\\cars\\%s.p3d" : "art\\chars\\%s_m.p3d", item.name );
+        }
+        buffer[ 63 ] = '\0';
+        reward.SetFilename( buffer );
+        reward.SetLevel( gameReward != NULL ? gameReward->GetLevel() : GetGameplayManager()->GetCurrentLevelIndex() );
+        reward.SetRewardType( gameReward != NULL ? gameReward->GetRewardType() :
+                              shopKind == SHAR_SHOP_PHONE_BOOTH ? Reward::ALT_PLAYERCAR : Reward::ALT_SKIN_OTHER );
+        reward.SetQuestType( gameReward != NULL ? gameReward->GetQuestType() : Reward::eBlank );
+        reward.SetRepairCost( item.repairCost >= 0 ? item.repairCost : gameReward != NULL ? gameReward->GetRepairCost() : 0 );
+        reward.UnlockReward();
+
+        numPreviewObjects = this->InsertPreviewObject( previewObjects, numPreviewObjects, &reward,
+                                                       shopKind == SHAR_SHOP_PHONE_BOOTH );
+    }
+
+    if( shop->hideLocked )
+    {
+        int numUnlocked = 0;
+        for( int i = 0; i < numPreviewObjects; i++ )
+        {
+            if( previewObjects[ i ].isUnlocked )
+            {
+                previewObjects[ numUnlocked++ ] = previewObjects[ i ];
+            }
+        }
+        if( numUnlocked > 0 )
+        {
+            numPreviewObjects = numUnlocked;
+        }
+    }
+
+    if( numPreviewObjects == 0 )
+    {
+        memcpy( previewObjects, original, numOriginal * sizeof( PreviewObject ) );
+        numPreviewObjects = numOriginal;
+    }
+
+    return numPreviewObjects;
+}
+#endif
+
+#ifdef RAD_MOD_FILES
+int
+IGuiScreenRewards::PreviewLimit( const PreviewObject* previewObjects ) const
+{
+    static int s_carLimit = -1, s_skinLimit = -1;
+    if( s_carLimit < 0 )
+    {
+        bool increased = shar_ModHackRequired( "IncreasedRewardLimits" ) != 0;
+        s_carLimit = increased ? shar_ModConfigInt( "IncreasedRewardLimits.ini", "Previews", "CarLimit", 64 ) : 64;
+        s_skinLimit = increased ? shar_ModConfigInt( "IncreasedRewardLimits.ini", "Previews", "SkinLimit", 64 ) : 16;
+        s_carLimit = s_carLimit < 1 ? 1 : s_carLimit > MAX_NUM_PREVIEW_VEHICLES ? MAX_NUM_PREVIEW_VEHICLES : s_carLimit;
+        s_skinLimit = s_skinLimit < 1 ? 1 : s_skinLimit > MAX_NUM_PREVIEW_CLOTHING ? MAX_NUM_PREVIEW_CLOTHING : s_skinLimit;
+    }
+    if( previewObjects == m_previewClothing )
+    {
+        return s_skinLimit;
+    }
+    return s_carLimit;      // the vehicle list, or a copy of it (ApplyModShop)
+}
+#endif
+
 //===========================================================================
 // IGuiScreenRewards::
 //===========================================================================
@@ -141,6 +387,11 @@ IGuiScreenRewards::IGuiScreenRewards( Scrooby::Screen* pScreen,
     m_lockedOverlay( NULL ),
     m_lockedLevel( NULL ),
     m_rewardPrice( NULL ),
+#ifdef RAD_MOD_FILES
+    m_completeQuest( NULL ),
+    m_toPurchase( NULL ),
+    m_toUnlockIndex( -1 ),
+#endif
     m_statsOverlay( NULL ),
     m_statsOverlayButton( NULL ),
     m_statsOverlayButtonLabel( NULL ),
@@ -242,7 +493,31 @@ IGuiScreenRewards::IGuiScreenRewards( Scrooby::Screen* pScreen,
         {
             toPurchase->SetDisplayOutline( true );
         }
+#ifdef RAD_MOD_FILES
+        m_toPurchase = toPurchase;
+#endif
     }
+#ifdef RAD_MOD_FILES
+    if( ModRewardQuests::Active() )
+    {
+        m_completeQuest = m_lockedOverlay->GetText( "CompleteQuest" );
+        if( m_completeQuest != NULL )
+        {
+            UnicodeString text;
+            ModRewardQuests::CompleteQuestText( NULL, text );
+            m_completeQuest->SetString( 0, text );
+            m_completeQuest->SetVisible( false );
+        }
+        if( m_toPurchase != NULL )
+        {
+            UnicodeString text;
+            ModRewardQuests::ToUnlockText( text );
+            m_toUnlockIndex = m_toPurchase->GetNumOfStrings();
+            m_toPurchase->AddHardCodedString( " " );
+            m_toPurchase->SetString( m_toUnlockIndex, text );
+        }
+    }
+#endif
 
     // get stats overlay and button label
     //
@@ -492,6 +767,13 @@ IGuiScreenRewards::InsertPreviewObject( PreviewObject* previewObjects,
     rAssert( previewObjects != NULL );
     rAssert( pReward != NULL );
 
+#ifdef RAD_MOD_FILES
+    // Linux port: the list is full (was written past its end)
+    if( numPreviewObjects >= this->PreviewLimit( previewObjects ) )
+    {
+        return numPreviewObjects;
+    }
+#endif
     int newSlot = numPreviewObjects;
 
     if( isSorted )
@@ -562,6 +844,18 @@ IGuiScreenRewards::InsertPreviewObject( PreviewObject* previewObjects,
     strncpy( previewObjects[ newSlot ].filename, pReward->GetFile(),
              sizeof( previewObjects[ newSlot ].filename ) );
 
+#ifdef RAD_MOD_FILES
+    if( m_ID == GUI_SCREEN_ID_PHONE_BOOTH && GetPhoneBooth3DConfig().enabled && m_previewWindow != NULL )
+    {
+        // 3D phone booth (mods): the car shop's preview models
+        //
+        strcpy( previewObjects[ newSlot ].nameModel, pReward->GetName() );
+        sprintf( previewObjects[ newSlot ].filenameModel, "%s%s.p3d",
+                 PHONE_BOOTH_3DMODEL_CARS_DIR,
+                 pReward->GetName() );
+    }
+    else
+#endif
     if( m_ID == GUI_SCREEN_ID_PHONE_BOOTH )
     {
         // use 2D images for phone booth
@@ -758,6 +1052,22 @@ IGuiScreenRewards::On3DModelSelectionChange( const PreviewObject* nextModel )
         //
         rAssert( m_lockedOverlay );
         m_lockedOverlay->SetVisible( !nextModel->isUnlocked );
+#ifdef RAD_MOD_FILES
+        // Mod Launcher CustomRewardQuestSupport: how to unlock a locked quest reward
+        if( m_completeQuest != NULL )
+        {
+            bool quest = !nextModel->isUnlocked && ModRewardQuests::IsQuestReward( nextModel->pReward );
+            m_completeQuest->SetVisible( quest );
+            if( quest )
+            {
+                UnicodeString text;
+                ModRewardQuests::CompleteQuestText( nextModel->pReward, text );
+                HeapMgr()->PushHeap( GMA_LEVEL_HUD );
+                m_completeQuest->SetString( 0, text );
+                HeapMgr()->PopHeap( GMA_LEVEL_HUD );
+            }
+        }
+#endif
 
         if( m_ID == GUI_SCREEN_ID_PHONE_BOOTH )
         {
@@ -796,7 +1106,11 @@ IGuiScreenRewards::Load3DModel( const PreviewObject* previewObject )
 
     rAssert( previewObject != NULL );
 
+#ifdef RAD_MOD_FILES
+    if( m_ID == GUI_SCREEN_ID_PHONE_BOOTH && !( GetPhoneBooth3DConfig().enabled && m_previewWindow != NULL ) )
+#else
     if( m_ID == GUI_SCREEN_ID_PHONE_BOOTH )
+#endif
     {
         char filename[ 64 ];
 

@@ -869,9 +869,20 @@ void CGuiManagerFrontEnd::HandleMessage
 // Private Member Functions
 //===========================================================================
 
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 void
 CGuiManagerFrontEnd::StartIntroMovie()
 {
+#ifdef RAD_MOD_FILES
+    if(shar_ModOccluded(MovieNames::INTROFMV))
+    {
+        CGuiManager::HandleMessage(GUI_MSG_GOTO_SCREEN,
+            CGuiWindow::GUI_SCREEN_ID_INTRO_TRANSITION, CLEAR_WINDOW_HISTORY);
+        return;
+    }
+#endif
 #ifdef SKIP_INTRO_MOVIE_IF_GAME_LOADED
     if( GetGameDataManager()->IsGameLoaded() )
     {

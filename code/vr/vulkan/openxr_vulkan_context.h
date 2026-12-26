@@ -86,7 +86,7 @@ public:
     bool CreateTexture2DArray(uint32_t width, uint32_t height, uint32_t layers,
                          VkImage* image, VkDeviceMemory* memory,
                          VkImageView* view, VkSampler* sampler,
-                         VkDescriptorSet* descriptorSet);
+                         VkDescriptorSet* descriptorSet,VkFormat format=VK_FORMAT_R8G8B8A8_UNORM);
     bool SupportsSampledTextureFormat(VkFormat format) const;
     bool UploadTextureMip(VkImage image, uint32_t width, uint32_t height,
                           uint32_t mipLevel, const void* data,
@@ -349,6 +349,17 @@ private:
     uint32_t mBoundStencilWriteMask;
     std::vector<CachedDepthTarget> mDepthTargetCache;
     uint64_t mEyeSerial;
+    struct SceneCopy {
+        VkImage image,source;
+        VkDeviceMemory memory;
+        VkImageView view;
+        VkSampler sampler;
+        VkDescriptorSet set;
+        VkFormat format;
+        uint32_t width,height,layer;
+        uint64_t serial;
+    } mSceneCopy{};
+    VkDescriptorSet CaptureScene(VkImage,VkFormat,uint32_t,uint32_t,uint32_t);
     uint32_t mShaderVariantDraws[5];
     uint32_t mShaderVariantFrames;
     bool mPipelinePrewarm;

@@ -31,6 +31,9 @@
 #include <presentation/gui/guimanager.h>
 #include <presentation/gui/ingame/guimanageringame.h>
 #include <presentation/gui/ingame/guiscreenhud.h>
+#ifdef RAD_MOD_FILES
+#include <presentation/gui/ingame/guiscreenmissionsuccess.h>
+#endif
 
 #include <worldsim/character/charactermanager.h>
 #include <worldsim/character/character.h>
@@ -75,6 +78,25 @@
 #include <atc/atcmanager.h>
 
 #include <ai/actionbuttonhandler.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>
+#include <shar_mods.h>
+#include <SDL_log.h>
+#include <shar_modbonus.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int Mission::GetMaxStages()
+{
+    static int limit = 0;
+    if( limit == 0 )
+    {
+        limit = shar_ModLimit( "Missions", "StageLimit", MAX_STAGES );
+        limit = limit < MAX_STAGES ? MAX_STAGES : limit > MAX_STAGE_SLOTS ? MAX_STAGE_SLOTS : limit;
+    }
+    return limit;
+}
+#endif
 
 //******************************************************************************
 //
@@ -144,8 +166,21 @@ Mission::Mission() :
     mInitPedGroupId( 0 ),
     mShowHUD( true ),
     mNumValidFailureHints( -1 )
+#ifdef RAD_MOD_FILES
+    , mModCheckpoint( -1 )
+    , mModPedsEnabled( -1 )
+    , mModParkedCarsEnabled( -1 )
+    , mModSpawnsDisabled( false )
+    , mModTrafficGroup( -1 )
+    , mModRestartTrafficGroup( -1 )
+    , mModStageDynaLoad( NULL )
+    , mModHudMapPending( false )
+#endif
 {
     strcpy( mcName, "" );
+#ifdef RAD_MOD_FILES
+    mModHudMap[ 0 ] = '\0';
+#endif
     mbCarryOverOutOfCarCondition = false;
 
     unsigned int i;
@@ -154,7 +189,7 @@ Mission::Mission() :
         mBonusObjectives[ i ] = NULL;
     }
     mElapsedTimems = 0;
-    for (int j =0; j<MAX_STAGES;j++)
+    for (int j =0; j<MAX_STAGE_SLOTS;j++)
     {
         mMissionStages[j]=NULL;
     }
@@ -184,6 +219,9 @@ Mission::~Mission()
     {
         mDynaloadLoc->Release();
     }
+#ifdef RAD_MOD_FILES
+    tRefCounted::Release( mModStageDynaLoad );
+#endif
 
     unsigned int k;
     for ( k = 0; k < mNumBonusObjectives; ++k )
@@ -305,6 +343,10 @@ Vehicle* Mission::GetVehicleByName( char* name )
 void Mission::Initialize( GameMemoryAllocator heap)
 {
     mHeap = heap;
+#ifdef RAD_MOD_FILES
+    // Linux port: a retry resumes at a mod's checkpoint (the mission's script has just run; zones load next)
+    ModScript::OnMissionInitialize( this );
+#endif
 
     unsigned int i;
     for ( i = 0; i < mNumBonusObjectives; ++i )
@@ -411,6 +453,9 @@ void Mission::Initialize( GameMemoryAllocator heap)
 void Mission::Finalize()
 {
     SetToStage( -1 );
+#ifdef RAD_MOD_FILES
+    ModScript::OnMissionFinalize();     // Linux port: mods' passengers leave with the mission
+#endif
 
     //chuck adding draw synch I hope to fix the level 5 m1 crash when user aborts missions.
     p3d::pddi->DrawSync();
@@ -501,7 +546,7 @@ void Mission::Finalize()
 
         Vehicle* forcedCar = GetGameplayManager()->GetVehicleInSlot(GameplayManager::eOtherCar);
 		Vehicle* currCar = GetAvatarManager()->GetAvatarForPlayer(0)->GetVehicle();
-		if(currCar && currCar->mVehicleID == VehicleEnum::HUSKA)
+		if(currCar && currCar->IsHuskModel())
 		{
 			currCar = GetVehicleCentral()->mHuskPool.FindOriginalVehicleGivenHusk(currCar);
 		}
@@ -655,12 +700,16 @@ void Mission::SetToStage( int index, bool resetting )
 
             //Now we always play the dialogue.
 //            //Go to the next stage
-//            rAssert( index < MAX_STAGES );
+//            rAssert( index < MAX_STAGE_SLOTS );
 //            ++index;
         }
     }
 
     mCurrentStage = index;
+#ifdef RAD_MOD_FILES
+    if(shar_ModsLoaded())
+        SDL_Log("Mission %s: stage %d/%d", GetName(), index+1, (int)mNumMissionStages);
+#endif
 
     stage = GetCurrentStage();
     if( stage != NULL )
@@ -709,6 +758,9 @@ void Mission::SetToStage( int index, bool resetting )
             {            
                 GetStage(i)->VehicleInfoInitialize();
                 GetStage(i)->VehicleFinalize();
+#ifdef RAD_MOD_FILES
+                ModScript::OnStageSkipped( GetStage( i ) );     // mods' passengers added before here
+#endif
             }
         }
         stage->Initialize();
@@ -1016,6 +1068,9 @@ BEGIN_PROFILE( "Mission Update" );
 
                     if ( mbTriggerPattyAndSelmaScreen == true)
                     {
+#ifdef RAD_MOD_FILES
+                        CGuiScreenMissionSuccess::SetModMissionName( mcName );
+#endif
                         GetGuiSystem()->HandleMessage( GUI_MSG_GOTO_SCREEN,
                                             CGuiWindow::GUI_SCREEN_ID_MISSION_SUCCESS,
                                             CLEAR_WINDOW_HISTORY );
@@ -1421,6 +1476,9 @@ void Mission::Reset( bool jumpStage )
     }
 
     SetToStage( -1 );
+#ifdef RAD_MOD_FILES
+    ModScript::RemoveVehicleCharacters();   // the stages (re)add them
+#endif
 
     if ( jumpStage )
     {   
@@ -1487,7 +1545,11 @@ void Mission::ResetPlayer()
     }
 
     //if ( mPlayerRestart == NULL || IsForcedCar() || IsRaceMission() )
+#ifdef RAD_MOD_FILES
+    if ( mPlayerRestart == NULL || ModForcePlayerInCar() )
+#else
     if ( mPlayerRestart == NULL || IsRaceMission() )
+#endif
     {
         rmt::Vector pos;
         mVehicleRestart->GetLocation( &pos );
@@ -1528,16 +1590,19 @@ void Mission::InitDynaLoad()
     GetEventManager()->TriggerEvent( EVENT_FIRST_DYNAMIC_ZONE_START, mDynaloadLoc );   
 
     // set the pedgroup sheeyatsu...
-    if( 0 <= mInitPedGroupId && mInitPedGroupId < PedestrianManager::MAX_MODEL_GROUPS )
+    if( 0 <= mInitPedGroupId && mInitPedGroupId < PedestrianManager::GetMaxModelGroups() )
     {
         PedestrianManager::GetInstance()->SwitchModelGroup( mInitPedGroupId );
         PedestrianManager::SetDefaultModelGroup( mInitPedGroupId );
     }
+#ifdef RAD_MOD_FILES
+    ModScript::OnMissionReset( this );  // Linux port: a mod's traffic group (selecting or restarting the mission)
+#endif
 }
 
 void Mission::SetInitPedGroup( int initGroupId )
 {
-    rTuneAssert( 0 <= mInitPedGroupId && mInitPedGroupId < PedestrianManager::MAX_MODEL_GROUPS );
+    rTuneAssert( 0 <= mInitPedGroupId && mInitPedGroupId < PedestrianManager::GetMaxModelGroups() );
     mInitPedGroupId = initGroupId;
 }
 
@@ -1693,6 +1758,20 @@ bool Mission::IsRaceMission()
     }
     return false;
 }
+
+#ifdef RAD_MOD_FILES
+bool Mission::ModResetPlayerOnLoad()
+{
+    return shar_ModBonusResetPlayer( GetGameplayManager()->GetCurrentLevelIndex(), mcName, IsRaceMission() ) != 0;
+}
+
+bool Mission::ModForcePlayerInCar()
+{
+    // the car's restart locator is where the player goes
+    return mVehicleRestart != NULL &&
+           shar_ModBonusForcePlayerInCar( GetGameplayManager()->GetCurrentLevelIndex(), mcName, IsRaceMission() ) != 0;
+}
+#endif
 
 //=============================================================================
 // Mission::IsWagerMission
@@ -1897,6 +1976,14 @@ bool Mission::GetSwappedCarsFlag()
 
 void Mission::InitStreetRacePropLoad()
 {
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's SetPedsEnabled / SetParkedCarsEnabled
+    if( mModPedsEnabled >= 0 || mModParkedCarsEnabled >= 0 )
+    {
+        ModStreetRacePropLoad();
+        return;
+    }
+#endif
      //Chuck: Trigger the loading of the Street Race Specify Props
     if (mStreetRacePropsLoad != NULL)
     {
@@ -1918,8 +2005,55 @@ void Mission::InitStreetRacePropLoad()
 
 }
 
+#ifdef RAD_MOD_FILES
+// Linux port: InitStreetRacePropLoad with a mod's SetPedsEnabled / SetParkedCarsEnabled, which override what the
+// street race props imply (peds and parked cars off)
+void Mission::ModStreetRacePropLoad()
+{
+    bool props = mStreetRacePropsLoad != NULL;
+    bool disablePeds = mModPedsEnabled >= 0 ? mModPedsEnabled == 0 : props;
+    bool disableParkedCars = mModParkedCarsEnabled >= 0 ? mModParkedCarsEnabled == 0 : props;
+    if( props )
+    {
+        GetEventManager()->TriggerEvent( (EventEnum)(EVENT_LOCATOR+LocatorEvent::DYNAMIC_ZONE), mStreetRacePropsLoad );
+    }
+    if( disablePeds )
+    {
+        if( IsRaceMission() )
+        {
+            PedestrianManager::GetInstance()->DumpAllPedModels();
+        }
+        else
+        {
+            PedestrianManager::GetInstance()->RemoveAllPeds();
+        }
+        PedestrianManager::GetInstance()->AllowAddingPeds(false);
+    }
+    if( disableParkedCars )
+    {
+        GetPCM().DisableParkedCars();
+    }
+    mModSpawnsDisabled = disablePeds || disableParkedCars;
+    if( getenv( "SHAR_MOD_LOG" ) != NULL )
+    {
+        fprintf( stderr, "mods: %s: peds %s, parked cars %s\n", GetName(), disablePeds ? "off" : "on",
+                 disableParkedCars ? "off" : "on" );
+    }
+}
+#endif
+
 void Mission::InitStreetRacePropUnload()
 {
+#ifdef RAD_MOD_FILES
+    // Linux port: what a mod's SetPedsEnabled / SetParkedCarsEnabled turned off comes back on with the mission's
+    // end, with or without street race props
+    if( mModSpawnsDisabled && mStreetRacePropsUnload == NULL )
+    {
+        PedestrianManager::GetInstance()->AllowAddingPeds(true);
+        GetPCM().EnableParkedCars();
+    }
+    mModSpawnsDisabled = false;
+#endif
     if (mStreetRacePropsUnload != NULL)
     {
         //Chuck: Trigger the unloading of the Street Race Specify Props
@@ -1961,7 +2095,7 @@ bool Mission::CanMDKCar(Vehicle* pVehicle,MissionStage* pStage)
     int i = 0;
     int index =0;
 
-    for (i = 0;i<MAX_STAGES;i++)
+    for (i = 0;i<MAX_STAGE_SLOTS;i++)
     {
         if (mMissionStages[i] != NULL)
         {
@@ -1973,7 +2107,7 @@ bool Mission::CanMDKCar(Vehicle* pVehicle,MissionStage* pStage)
         }
     }
 
-    for (index; index <MAX_STAGES;index++)
+    for (index; index <MAX_STAGE_SLOTS;index++)
     {
         if (mMissionStages[index] != NULL )
         {

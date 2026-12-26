@@ -286,6 +286,9 @@ if(WIN32)
 	add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 endif()
 
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/libs/mods")
+add_compile_definitions(RAD_MOD_FILES)
+add_subdirectory(libs/mods)
 add_subdirectory(libs)
 add_subdirectory(code)
 

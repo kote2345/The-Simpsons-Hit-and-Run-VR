@@ -25,6 +25,8 @@
 
 #include <camera/supercammanager.h>
 #include <worldsim/traffic/trafficmanager.h>
+#include <shar_modtraffic.h>
+#include <modstrings.h>
 #include <worldsim/redbrick/vehicle.h>
 #include <worldsim/redbrick/trafficlocomotion.h>
 #include <memory/srrmemory.h>
@@ -36,6 +38,7 @@
 #include <worldsim/avatar.h>
 #include <worldsim/avatarmanager.h>
 #include <worldsim/redbrick/geometryvehicle.h>
+#include <p3d/anim/compositedrawable.hpp>
 #include <worldsim/vehiclecentral.h>
 
 #include <ai/vehicle/trafficai.h>
@@ -51,6 +54,9 @@
 
 #include <render/Culling/ReserveArray.h>
 #include <render/IntersectManager/IntersectManager.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>    // Linux port: mods (AdditionalScriptFunctionality)
+#endif
 
 //******************************************************************************
 //
@@ -58,6 +64,18 @@
 //
 //******************************************************************************
 TrafficManager* TrafficManager::mInstance = NULL;
+
+// Linux port: SHAR_TRAFFIC_LOG=1
+static bool TrafficLog()
+{
+    static int s_trafficLog = -1;
+    if( s_trafficLog == -1 )
+    {
+        const char* env = getenv( "SHAR_TRAFFIC_LOG" );
+        s_trafficLog = env != NULL && env[0] == '1';
+    }
+    return s_trafficLog != 0;
+}
 
 //#define TRAFFIC_TEST
 #ifdef TRAFFIC_TEST
@@ -291,7 +309,7 @@ void TrafficManager::HandleEvent( EventEnum id, void* pEventData )
                 if( avatar->IsInCar() )
                 {
                     rAssert( avatar->GetVehicle() );
-                    rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle()->mVehicleID ) );
+                    rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle() ) );
 
                     avatar->SetVehicle( currVehicle );
 
@@ -325,7 +343,7 @@ void TrafficManager::HandleEvent( EventEnum id, void* pEventData )
         rmt::Vector playerPos;
         playerVehicle->GetPosition( &playerPos );
 
-        for( int i=0; i<MAX_TRAFFIC; ++i )
+        for( int i=0; i<mNumSlots; ++i )
         {
             TrafficVehicle* traffV = &mVehicles[i];
             if( !traffV->GetIsActive() )
@@ -375,29 +393,29 @@ void TrafficManager::Init()
     //////////////////////////////////////////
     // Initialize some members
     mNumTraffic = 0;
-    mMillisecondsBetweenRemove = TrafficManager::MILLISECONDS_BETWEEN_REMOVE;
+    ApplyModSettings();     // Linux port: CustomTrafficSupport for this level (the game's values otherwise)
+    mMillisecondsBetweenRemove = mRemoveInterval;
     mMillisecondsBetweenAdd = 0;
-    mMillisecondsPopulateWorld = TrafficManager::MILLISECONDS_POPULATE_WORLD;
+    mMillisecondsPopulateWorld = mPopulateDuration;
     mDesiredTrafficSpeedKph = DetermineDesiredSpeedKph();
-
-    Vehicle* newV = NULL; // vehicle
-    Vehicle* newH = NULL; // vehicle husk
 
     //////////////////////////////////////////
     // Initialize Traffic cars
-    for( int i=0 ; i<MAX_TRAFFIC ; i++ )
+    // Linux port: the slots' cars are made here, as the game did (CustomTrafficSupport: PreallocatedCars of the
+    // AllocatedCars slots; for DynamicTraffic Models each model is picked by the group's counts). The other slots
+    // get their car when a spawn needs it (GetFreeTrafficVehicle).
+    mWantedModel = -1;
+    for( int i=0 ; i<mNumPrealloc ; i++ )
     {
         TrafficVehicle* tv = &mVehicles[i];
         rAssert( tv != NULL );
 
-        newV = InitRandomVehicle();
-        rAssert( newV != NULL );
-        newV->AddRef();
-        newV->SetLocomotion( VL_TRAFFIC );
-        newV->mTrafficVehicle = tv;
-
-        tv->SetVehicle( newV );
-        tv->SetHusk( NULL );
+        int model = mDynamicType == SHAR_TRAFFIC_DYNAMIC_NONE ? -1 : PickModelForSpawn( true );
+        const char* name = model >= 0 ? mTrafficModelGroups[mCurrTrafficModelGroup].GetTrafficModel( model )->mModelName : NULL;
+        if( !CreateSlotVehicle( tv, name ) )
+        {
+            break;
+        }
     }
 
 #ifdef DEBUGWATCH
@@ -422,7 +440,7 @@ void TrafficManager::ClearOutOfSightTraffic()
 
     Vehicle* playerVehicle = GetGameplayManager()->GetCurrentVehicle();
 
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* traffV = &mVehicles[i];
         if( !traffV->GetIsActive() )
@@ -476,7 +494,7 @@ void TrafficManager::UpdateQueuedTrafficHorns( unsigned int milliseconds )
 
 void TrafficManager::Update( unsigned int milliseconds )
 {
-    rAssert( 0 <= mNumTraffic && mNumTraffic <= MAX_TRAFFIC );
+    rAssert( 0 <= mNumTraffic && mNumTraffic <= mNumSlots );
     
 BEGIN_PROFILE( "Traffic Man" );  
 
@@ -491,6 +509,28 @@ BEGIN_PROFILE( "Traffic Man" );
 
     // play the queued up traffic horn sounds, if the time is right
     UpdateQueuedTrafficHorns( milliseconds );
+
+    // Linux port: SHAR_TRAFFIC_LOG=1: every 5 s the traffic cars on the road (slots, models)
+    static unsigned int s_trafficLogTime = 0;
+    s_trafficLogTime += milliseconds;
+    if( TrafficLog() && s_trafficLogTime >= 5000 )
+    {
+        s_trafficLogTime = 0;
+        char list[ 512 ] = "";
+        int made = 0;
+        for( int i=0; i<mNumSlots; ++i )
+        {
+            Vehicle* tv = mVehicles[i].GetVehicle();
+            made += tv != NULL;
+            if( tv != NULL && mVehicles[i].GetIsActive() && strlen( list ) < sizeof( list ) - 40 )
+            {
+                strcat( list, " " );
+                strcat( list, tv->GetName() );
+            }
+        }
+        fprintf( stderr, "traffic: %d on the road (max %d, on foot %d), %d of %d slots made, dynamic %d:%s\n",
+                 mNumTraffic, mMaxTraffic, mMaxTrafficOnFoot, made, mNumSlots, mDynamicType, list );
+    }
 
     //
     // ====================================
@@ -513,6 +553,14 @@ BEGIN_PROFILE( "Traffic Man" );
     avatar->GetPosition(pPos);
     avatar->GetVelocity(pVel);
     pSpeed = avatar->GetSpeedMps();
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's camera objective with SetObjUseCameraPosition: spawn around the camera
+    if( ModScript::SpawnCenter( pPos ) )
+    {
+        pVel.Set( 0.0f, 0.0f, 0.0f );
+        pSpeed = 0.0f;
+    }
+#endif
 
     // Get the camera for Player 1. 
     // It's what we need to apply the center offset to our spawn & remove radii
@@ -536,7 +584,7 @@ BEGIN_PROFILE( "Traffic Man" );
     }
     else
     {
-        center = pPos + camTarget * TrafficManager::CENTER_OFFSET;
+        center = pPos + camTarget * mCenterOffset;
     }
 
     /*
@@ -568,7 +616,7 @@ BEGIN_PROFILE( "Traffic Man: Remove" );
 
     if( mMillisecondsBetweenRemove < milliseconds )
     {
-        mMillisecondsBetweenRemove = MILLISECONDS_BETWEEN_REMOVE;
+        mMillisecondsBetweenRemove = mRemoveInterval;
 
         // don't remove if populating world
         if( mMillisecondsPopulateWorld == 0 )
@@ -582,7 +630,7 @@ BEGIN_PROFILE( "Traffic Man: Remove" );
             //  - haven't been in player's view for some time
             //
             rmt::Sphere traffSphere;
-            traffSphere.Set( center, TrafficManager::REMOVE_RADIUS );
+            traffSphere.Set( center, mRemoveRadius );
             ClearTrafficOutsideSphere( traffSphere );
 
             ClearOutOfSightTraffic();
@@ -613,12 +661,12 @@ BEGIN_PROFILE( "Traffic Man: Add" );
 
         if( mMillisecondsBetweenAdd < milliseconds )
         {
-            mMillisecondsBetweenAdd = MILLISECONDS_BETWEEN_ADD;
+            mMillisecondsBetweenAdd = mAddInterval;
 
-            float addRadius = TrafficManager::ADD_RADIUS;
+            float addRadius = mAddRadius;
             if( mMillisecondsPopulateWorld > 0 )
             {
-                addRadius = TrafficManager::INITIAL_ADD_RADIUS;
+                addRadius = mInitialAddRadius;
             }
 
             rmt::Sphere pSphere( center, addRadius );
@@ -671,9 +719,11 @@ BEGIN_PROFILE( "Traffic Man: Add" );
 
                     // HACK:
                     // We only have 5 traffic cars man c'mon... 
-                    if(nDesiredDensity > 2 )
+                    // Linux port: CustomTrafficSupport RoadTrafficLimitMultiplier / RoadLaneMaxTrafficLimit (1 and 2)
+                    nDesiredDensity = (unsigned int)( nDesiredDensity * mLaneMultiplier );
+                    if(nDesiredDensity > (unsigned int)mLaneMax )
                     {
-                        nDesiredDensity = 2;
+                        nDesiredDensity = mLaneMax;
                     }
 
                     // we add vehicle only if number on the lane < expected density 
@@ -711,7 +761,7 @@ BEGIN_PROFILE( "Traffic Man: Add" );
                             int maxTrafficToUse = mMaxTraffic;
                             if( mMaxTraffic > 0 && !avatar->IsInCar()) 
                             {
-                                maxTrafficToUse = MAX_TRAFFIC_MODEL_GROUPS;
+                                maxTrafficToUse = mMaxTrafficOnFoot; // Linux port: MAX_TRAFFIC_MODEL_GROUPS unless a mod sets it
                             }
 
                             if( mNumTraffic < maxTrafficToUse )
@@ -820,7 +870,7 @@ BEGIN_PROFILE( "Traffic Man: Add" );
                                 rmt::Vector cVel = cDir * speedLimit;
                                 rmt::Vector cPos2 = cPos + cVel * SECONDS_LOOK_AHEAD;
 
-                                minDistSqr = TrafficManager::REMOVE_RADIUS * TrafficManager::REMOVE_RADIUS;
+                                minDistSqr = mRemoveRadius * mRemoveRadius;
                                 distVec.Sub( cPos2, center2 );
 
 
@@ -848,7 +898,7 @@ BEGIN_PROFILE( "Traffic Man: Add" );
 
                                     // Get a random color for this vehicle
                                     pddiColour randomColour;
-                                    GenerateRandomColour( randomColour );
+                                    GenerateRandomColour( randomColour, v->GetName() );
                                     v->mGeometryVehicle->SetTrafficBodyColour( randomColour );
 
                                     // initialize vehicle's position & facing
@@ -924,7 +974,7 @@ BEGIN_PROFILE( "Traffic Man: Update AI & Intersections" );
     }
     int nIntersectionsUpdated = 0;
     
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* traffV = &mVehicles[i];
         if( !traffV->GetIsActive() )
@@ -1009,7 +1059,7 @@ void TrafficManager::ClearTrafficOutsideSphere( const rmt::Sphere& s )
 
     Vehicle* playerVehicle = GetGameplayManager()->GetCurrentVehicle();//GetAvatarManager()->GetAvatarForPlayer(0)->GetVehicle();
 
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* traffV = &mVehicles[i];
         rAssert( traffV != NULL );
@@ -1065,7 +1115,7 @@ void TrafficManager::ClearTrafficInSphere( const rmt::Sphere& s )
     Vehicle* playerVehicle = GetGameplayManager()->GetCurrentVehicle();//GetAvatarManager()->GetAvatarForPlayer(0)->GetVehicle();
 
 
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* traffV = &mVehicles[i];
         rAssert( traffV != NULL );
@@ -1115,13 +1165,13 @@ void TrafficManager::RemoveTraffic( Vehicle* vehicle )
 {
     rAssert( vehicle != NULL );
 
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* tv = &mVehicles[i];
         rAssert( tv != NULL );
 
         Vehicle* v = NULL;
-        if( GetVehicleCentral()->mHuskPool.IsHuskType( vehicle->mVehicleID ) )
+        if( GetVehicleCentral()->mHuskPool.IsHuskType( vehicle ) )
         {
             v = tv->GetHusk();
         }
@@ -1189,6 +1239,25 @@ void TrafficManager::RemoveCharacterToStopFor( Character* character )
     }
 }
 
+void TrafficManager::GenerateRandomColour( pddiColour& colour, const char* carName )
+{
+    // Linux port: CustomTrafficSupport colour lists (the level's car, the car, the level, the root; then the game's)
+    unsigned char modColours[ 64 ][ 3 ];
+    int withGame = 1;
+    int numMod = shar_ModTrafficColours( GetGameplayManager()->GetCurrentLevelIndex(), carName, modColours, 64, &withGame );
+    int total = numMod + ( withGame ? TrafficManager::NUM_SWATCH_COLOURS : 0 );
+    if( numMod > 0 && total > 0 )
+    {
+        int index = rand() % total;
+        if( index < numMod )
+        {
+            colour.Set( modColours[index][0], modColours[index][1], modColours[index][2], 255 );
+            return;
+        }
+    }
+    GenerateRandomColour( colour );
+}
+
 void TrafficManager::GenerateRandomColour( pddiColour& colour )
 {
     int alpha = 255;
@@ -1210,7 +1279,7 @@ void TrafficManager::Deactivate( Vehicle* vehicle )
 {
     rAssert( vehicle != NULL );
 
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* tv = &mVehicles[i];
         rAssert( tv != NULL );
@@ -1334,9 +1403,9 @@ void TrafficManager::SetMaxTraffic( int n )
     {
         n = 0;
     }
-    else if( n > MAX_TRAFFIC )
+    else if( n > mNumSlots )
     {
-        n = MAX_TRAFFIC;
+        n = mNumSlots;
     }
 
     mMaxTraffic = n;
@@ -1360,10 +1429,17 @@ TrafficManager::TrafficManager()
     GetEventManager()->AddListener( this, EVENT_REPAIR_CAR );
     GetEventManager()->AddListener( this, EVENT_PLAYER_VEHICLE_HORN );
 
-    mVehicles = new TrafficVehicle[ MAX_TRAFFIC ];
+    // Linux port: room for the most traffic cars any level of a mod asks for (CustomTrafficSupport AllocatedCars)
+    mSlotCapacity = shar_ModTrafficMaxAllocated() > MAX_TRAFFIC ? shar_ModTrafficMaxAllocated() : MAX_TRAFFIC;
+    mMaxTraffic = MAX_TRAFFIC;
+    mVehicles = new TrafficVehicle[ mSlotCapacity ];
+    mNumSlots = MAX_TRAFFIC;
+    mWantedModel = -1;
+    mWantedGroup = -1;
+    ApplyModSettings();
 
     mCurrTrafficModelGroup = -1;
-    mMaxTraffic = MAX_TRAFFIC;
+    mMaxTraffic = mNumSlots;
 
     // initialize NULL list.
     mNumCharsToStopFor = 0;
@@ -1460,7 +1536,7 @@ void TrafficManager::Cleanup()
 
     // Clean up traffic vehicles
     //
-    for( int i=0 ; i<MAX_TRAFFIC ; i++ )
+    for( int i=0 ; i<mSlotCapacity ; i++ )
     {
         TrafficVehicle* tv = &mVehicles[i];
         rAssert( tv != NULL );
@@ -1478,7 +1554,13 @@ void TrafficManager::Cleanup()
 
         rAssert( tv->GetHusk() == NULL );
 
-        if( v != NULL )
+        // Linux port: a car made after level load whose script load was cancelled (quitting the game) is left alone:
+        // VehicleCentral still lists it as under construction
+        if( v != NULL && IsSlotBuilding( tv ) )
+        {
+            tv->SetVehicle( NULL );
+        }
+        else if( v != NULL )
         {
             v->ReleaseVerified();
             tv->SetVehicle( NULL );
@@ -1643,16 +1725,289 @@ TrafficVehicle* TrafficManager::GetFreeTrafficVehicle()
     // the same car (and thus same car model) over and over again
     // when maxtraffic is set to a small number
 
-    int randIndex = rand() % MAX_TRAFFIC;
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    int randIndex = rand() % mNumSlots;
+
+    // Linux port: CustomTrafficSupport makes cars after level load (slots PreallocatedCars left empty, DynamicTraffic
+    // model swaps), one at a time: each queues its car script's load (behind any zone loads; one per spawn filled the
+    // loading manager's queue), and the car is used once the script has run. Meanwhile no car spawns.
+    bool building = false;
+    for( int i=0; i<mNumSlots; ++i )
     {
-        if( !mVehicles[randIndex].GetIsActive() )
-        {
-            return &mVehicles[randIndex];
-        }
-        randIndex = (randIndex + 1) % MAX_TRAFFIC;
+        building = building || IsSlotBuilding( &mVehicles[i] );
     }
-    return NULL;
+
+    if( mDynamicType == SHAR_TRAFFIC_DYNAMIC_NONE )
+    {
+        TrafficVehicle* empty = NULL;
+        for( int i=0; i<mNumSlots; ++i )
+        {
+            TrafficVehicle* tv = &mVehicles[randIndex];
+            randIndex = (randIndex + 1) % mNumSlots;
+            if( tv->GetIsActive() || IsSlotBuilding( tv ) )
+            {
+                continue;
+            }
+            if( tv->GetVehicle() != NULL )
+            {
+                return tv;
+            }
+            empty = empty != NULL ? empty : tv;
+        }
+        // (a slot stays empty when the group allows fewer cars than AllocatedCars)
+        bool room = false;
+        TrafficModelGroup& group = mTrafficModelGroups[mCurrTrafficModelGroup];
+        for( int m=0; m<group.GetNumModels(); ++m )
+        {
+            room = room || group.GetTrafficModel( m )->mNumInstances < group.GetTrafficModel( m )->mMaxInstances;
+        }
+        if( empty != NULL && !building && room )
+        {
+            CreateSlotVehicle( empty, NULL );
+        }
+        return NULL;
+    }
+
+    // Linux port: CustomTrafficSupport DynamicTraffic Models / Slots: the model is chosen for each spawn (by the
+    // group's counts / weights; the one a car is being made for until it is ready) among the free slots' cars. If
+    // none has it, an empty slot (else a free slot with another model) is given a car of that model.
+    int model = PickModelForSpawn();
+    if( mWantedModel >= 0 && mWantedGroup == mCurrTrafficModelGroup )
+    {
+        model = mWantedModel;
+    }
+    const char* name = model >= 0 ? mTrafficModelGroups[mCurrTrafficModelGroup].GetTrafficModel( model )->mModelName : NULL;
+    TrafficVehicle* empty = NULL;
+    TrafficVehicle* other = NULL;
+    for( int i=0; i<mNumSlots; ++i )
+    {
+        TrafficVehicle* tv = &mVehicles[randIndex];
+        randIndex = (randIndex + 1) % mNumSlots;
+        Vehicle* v = tv->GetVehicle();
+        if( tv->GetIsActive() || IsSlotBuilding( tv ) )
+        {
+            continue;
+        }
+        if( v == NULL )
+        {
+            empty = empty != NULL ? empty : tv;
+        }
+        else if( name != NULL && strcasecmp( v->GetName(), name ) == 0 )
+        {
+            mWantedModel = -1;
+            return tv;
+        }
+        else
+        {
+            other = other != NULL ? other : tv;
+        }
+    }
+    if( name != NULL && building )
+    {
+        return NULL;
+    }
+    if( name != NULL && p3d::find<tCompositeDrawable>( name ) != NULL )
+    {
+        TrafficVehicle* slot = empty;
+        if( slot == NULL && other != NULL && ReleaseSlotVehicle( other ) )
+        {
+            slot = other;
+            other = NULL;
+        }
+        if( slot != NULL && CreateSlotVehicle( slot, name ) )
+        {
+            if( TrafficLog() )
+            {
+                fprintf( stderr, "traffic: making a %s for slot %d\n", name, (int)( slot - mVehicles ) );
+            }
+            mWantedModel = model;
+            mWantedGroup = mCurrTrafficModelGroup;
+            return NULL;
+        }
+    }
+    else if( name != NULL )
+    {
+        static char s_missing[ 32 ] = "";
+        if( strcasecmp( s_missing, name ) != 0 )
+        {
+            fprintf( stderr, "mods: CustomTrafficSupport: traffic car %s is not loaded, another one is used\n", name );
+            snprintf( s_missing, sizeof( s_missing ), "%s", name );
+        }
+    }
+    mWantedModel = -1;
+    return other;
+}
+
+//==============================================================================
+// Linux port: CustomTrafficSupport (port/compat/shar_modtraffic.h)
+//==============================================================================
+void TrafficManager::ApplyModSettings()
+{
+    SharModTrafficSettings mod;
+    shar_ModTrafficSettings( GetGameplayManager() != NULL ? GetGameplayManager()->GetCurrentLevelIndex() : -1, &mod );
+    #define MOD_OR( field, game ) ( mod.field != SHAR_MODTRAFFIC_UNSET ? mod.field : (game) )
+    mDynamicType = (int)MOD_OR( dynamicType, SHAR_TRAFFIC_DYNAMIC_NONE );
+    mNumSlots = (int)MOD_OR( allocatedCars, MAX_TRAFFIC );
+    mNumSlots = mNumSlots < 1 ? 1 : mNumSlots > mSlotCapacity ? mSlotCapacity : mNumSlots;
+    // PreallocatedCars defaults to them all; DynamicTraffic Slots ignores it and makes none
+    mNumPrealloc = mDynamicType == SHAR_TRAFFIC_DYNAMIC_SLOTS ? 0 : (int)MOD_OR( preallocatedCars, mNumSlots );
+    mNumPrealloc = mNumPrealloc < 0 ? 0 : mNumPrealloc > mNumSlots ? mNumSlots : mNumPrealloc;
+    mMaxTrafficOnFoot = (int)MOD_OR( maxTrafficOnFoot, MAX_TRAFFIC_MODEL_GROUPS );
+    mLaneMultiplier = MOD_OR( roadTrafficLimitMultiplier, 1.0f );
+    mLaneMax = (int)MOD_OR( roadLaneMaxTrafficLimit, 2 );
+    mFadeRadius = MOD_OR( fadeDistance, FADE_RADIUS );
+    mCenterOffset = MOD_OR( centreOffset, CENTER_OFFSET );
+    mAddRadius = MOD_OR( addDistance, ADD_RADIUS );
+    mRemoveRadius = MOD_OR( removeDistance, REMOVE_RADIUS );
+    mInitialAddRadius = MOD_OR( populateAddDistance, INITIAL_ADD_RADIUS );
+    mRemoveInterval = (unsigned int)MOD_OR( removeInterval, MILLISECONDS_BETWEEN_REMOVE );
+    mAddInterval = (unsigned int)MOD_OR( addInterval, MILLISECONDS_BETWEEN_ADD );
+    mPopulateDuration = (unsigned int)MOD_OR( populationDuration, MILLISECONDS_POPULATE_WORLD );
+    mModDecel = MOD_OR( decelerationSpeed, -10.0f );        // TrafficAI's DECEL_LO, ACCEL and brake light threshold
+    mModAccel = MOD_OR( accelerationSpeed, 3.5f );
+    mModBrakeThreshold = MOD_OR( decelerationBrakeThreshold, 1.0f );
+    if( mod.maxTraffic != SHAR_MODTRAFFIC_UNSET )
+    {
+        SetMaxTraffic( (int)mod.maxTraffic );
+    }
+    else if( mMaxTraffic > mNumSlots )
+    {
+        mMaxTraffic = mNumSlots;
+    }
+    #undef MOD_OR
+}
+
+bool TrafficManager::CreateSlotVehicle( TrafficVehicle* tv, const char* modelName )
+{
+    Vehicle* newV = NULL;
+    if( modelName == NULL )
+    {
+        newV = InitRandomVehicle();
+    }
+    else if( p3d::find<tCompositeDrawable>( modelName ) != NULL )
+    {
+        newV = ::GetVehicleCentral()->InitVehicle( modelName, false, 0, VT_TRAFFIC );
+    }
+    if( newV == NULL )
+    {
+        return false;
+    }
+    newV->AddRef();
+    newV->SetLocomotion( VL_TRAFFIC );
+    newV->mTrafficVehicle = tv;
+
+    tv->SetVehicle( newV );
+    tv->SetHusk( NULL );
+    return true;
+}
+
+bool TrafficManager::IsSlotBuilding( TrafficVehicle* tv )
+{
+    return tv->GetVehicle() != NULL && ::GetVehicleCentral()->IsUnderConstruction( tv->GetVehicle() );
+}
+
+bool TrafficManager::ReleaseSlotVehicle( TrafficVehicle* tv )
+{
+    // only a free slot's car that nothing else holds (e.g. the car the player last drove) or uses
+    Vehicle* v = tv->GetVehicle();
+    if( v == NULL || tv->GetIsActive() || tv->GetHusk() != NULL || IsSlotBuilding( tv ) || v->GetModRefCount() != 1 ||
+        ::GetVehicleCentral()->GetVehicleId( v, false ) != -1 || v == GetGameplayManager()->GetCurrentVehicle() )
+    {
+        return false;
+    }
+    if( TrafficLog() )
+    {
+        fprintf( stderr, "traffic: freeing slot %d's %s\n", (int)( tv - mVehicles ), v->GetName() );
+    }
+    for( int i=0; i<mQueuedTrafficHorns.mUseSize; i++ )
+    {
+        if( mQueuedTrafficHorns[i].vehicle == v )
+        {
+            mQueuedTrafficHorns.Remove( i );
+            break;
+        }
+    }
+    v->ReleaseVerified();   // (its destructor removes a driver)
+    tv->SetVehicle( NULL );
+    return true;
+}
+
+void TrafficManager::SetModTrafficGroup( int group )
+{
+    if( group < 0 || group >= MAX_TRAFFIC_MODEL_GROUPS || mTrafficModelGroups[group].GetNumModels() <= 0 )
+    {
+        fprintf( stderr, "mods: traffic group %d does not exist, ignored\n", group );
+        return;
+    }
+    if( TrafficLog() && group != mCurrTrafficModelGroup )
+    {
+        fprintf( stderr, "traffic: group %d\n", group );
+    }
+    mCurrTrafficModelGroup = group;     // DynamicTraffic swaps the free slots' models as they are used
+}
+
+int TrafficManager::PickModelForSpawn( bool countMade )
+{
+    const int MOD_MAX_GROUP_MODELS = 5;     // TrafficModelGroup::MAX_TRAFFIC_MODELS (private)
+    if( mCurrTrafficModelGroup < 0 )
+    {
+        return -1;
+    }
+    TrafficModelGroup& group = mTrafficModelGroups[mCurrTrafficModelGroup];
+    int level = GetGameplayManager()->GetCurrentLevelIndex();
+    float multiplier = shar_ModTrafficGroupMultiplier( level, mCurrTrafficModelGroup );
+    int numModels = group.GetNumModels();
+    numModels = numModels > MOD_MAX_GROUP_MODELS ? MOD_MAX_GROUP_MODELS : numModels;
+    if( numModels <= 0 )
+    {
+        return -1;
+    }
+
+    // active cars of each model
+    int active[ MOD_MAX_GROUP_MODELS ] = { 0 };
+    for( int i=0; i<mNumSlots; ++i )
+    {
+        Vehicle* v = ( countMade || mVehicles[i].GetIsActive() ) ? mVehicles[i].GetVehicle() : NULL;
+        for( int m=0; v != NULL && m<numModels; ++m )
+        {
+            if( strcasecmp( v->GetName(), group.GetTrafficModel( m )->mModelName ) == 0 )
+            {
+                active[m]++;
+            }
+        }
+    }
+
+    float weights[ MOD_MAX_GROUP_MODELS ];
+    float total = 0.0f;
+    for( int m=0; m<numModels; ++m )
+    {
+        TrafficModel* tm = group.GetTrafficModel( m );
+        float count = tm->mMaxInstances * multiplier;
+        if( mDynamicType == SHAR_TRAFFIC_DYNAMIC_MODELS )
+        {
+            // the group's counts are limits
+            weights[m] = active[m] < (int)( count + 0.5f ) ? 1.0f : 0.0f;
+        }
+        else
+        {
+            // the counts (or the mod's Weight) are likelihoods, less likely the more of the model are on the road
+            weights[m] = shar_ModTrafficCarWeight( level, mCurrTrafficModelGroup, tm->mModelName, count ) / ( 1.0f + active[m] );
+        }
+        total += weights[m];
+    }
+    if( total <= 0.0f )
+    {
+        return -1;
+    }
+    float pick = ( rand() / ( RAND_MAX + 1.0f ) ) * total;
+    for( int m=0; m<numModels; ++m )
+    {
+        if( pick < weights[m] )
+        {
+            return m;
+        }
+        pick -= weights[m];
+    }
+    return numModels - 1;
 }
 
 float TrafficManager::DetermineDesiredSpeedKph()
@@ -1690,7 +2045,7 @@ float TrafficManager::DetermineDesiredSpeedKph()
 
 TrafficVehicle* TrafficManager::FindTrafficVehicle( Vehicle* vehicle )
 {
-    for( int i=0; i<MAX_TRAFFIC; ++i )
+    for( int i=0; i<mNumSlots; ++i )
     {
         TrafficVehicle* tv = &mVehicles[i];
         rAssert( tv != NULL );
@@ -1762,8 +2117,8 @@ void TrafficManager::SetVehicleFadeAlpha( Vehicle* v, const rmt::Vector& pPos )
     v->GetPosition( &vPos );
     float distFromPlayer = (pPos - vPos).Length(); // *** SQUARE ROOT! ***
 
-    float fadeMinLimit = TrafficManager::FADE_RADIUS;
-    float fadeMaxLimit = TrafficManager::ADD_RADIUS + TrafficManager::CENTER_OFFSET;
+    float fadeMinLimit = mFadeRadius;
+    float fadeMaxLimit = mAddRadius + mCenterOffset;
     int fadeAlpha = 255;
     if( fadeMinLimit <= distFromPlayer && distFromPlayer <= fadeMaxLimit )
     {

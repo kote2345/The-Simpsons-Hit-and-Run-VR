@@ -76,7 +76,12 @@ TalkToObjective::TalkToObjective() :
     mActionID(-1),
     m_PrevActiveGameState(Input::ACTIVE_NONE)
 {
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' BugFixes RoadArrowPathItemLimitIncludeIntersectionCount (the path holds intersections too)
+    mArrowPath.mPathRoute.Allocate( MissionObjective::ArrowPathCapacity() );
+#else
     mArrowPath.mPathRoute.Allocate( RoadManager::GetInstance()->GetNumRoads() );    
+#endif
 }
 
 //=============================================================================

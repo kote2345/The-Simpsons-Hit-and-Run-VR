@@ -79,6 +79,9 @@ private:
   #endif
         MAIN_MENU_NEW_GAME,
         MAIN_MENU_RESUME_GAME,
+#ifdef RAD_MOD_FILES
+        MAIN_MENU_MODS,
+#endif
 #endif
 
         NUM_MAIN_MENU_SELECTIONS
@@ -103,6 +106,10 @@ private:
 #endif
 
     CGuiMenu* m_pMenu;
+#if defined(RAD_MOD_FILES) && !defined(RAD_DEMO)
+    class ModDialog* m_modDialog = nullptr;
+    int m_lastMenuValue = MAIN_MENU_NEW_GAME;
+#endif
 
     Scrooby::Page* m_gags;
     int m_currentGagIndex;

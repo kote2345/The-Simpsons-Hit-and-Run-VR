@@ -79,6 +79,9 @@
 #include <ai/actionbuttonmanager.h>
 
 #include <camera/supercammanager.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 
 #if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
 #include <vr/openxrmanager.h>
@@ -1311,7 +1314,7 @@ void GameplayManager::RepairVehicle( CarDataStruct* carData )
             if( avatar->IsInCar() )
             {
                 rAssert( avatar->GetVehicle() );
-                rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle()->mVehicleID ) );
+                rAssert( GetVehicleCentral()->mHuskPool.IsHuskType( avatar->GetVehicle() ) );
 
                 avatar->SetVehicle( carData->mp_vehicle );
 
@@ -1360,7 +1363,7 @@ void GameplayManager::HandleEvent( EventEnum id, void* pEventData )
             Vehicle* avatarVehicle = avatar->GetVehicle();
             rAssert( avatarVehicle );
 
-            if( GetVehicleCentral()->mHuskPool.IsHuskType( avatarVehicle->mVehicleID ) )
+            if( GetVehicleCentral()->mHuskPool.IsHuskType( avatarVehicle ) )
             {
                 // we're driving a husk.. so if this is a husk allocated
                 // by the husk pool, then we've got to set the current 
@@ -1768,7 +1771,7 @@ void GameplayManager::SetCurrentVehicle(Vehicle* vehicle)
         // HandleEvent() for EVENT_VEHICLE_DESTROYED and EVENT_REPAIR_CAR 
         // cases that assume mCurrentVehicle points to the original vehicle.
         // 
-        rAssert( !GetVehicleCentral()->mHuskPool.IsHuskType( vehicle->mVehicleID ) );
+        rAssert( !GetVehicleCentral()->mHuskPool.IsHuskType( vehicle ) );
     }
 
     //release old add ref
@@ -2105,9 +2108,16 @@ MEMTRACK_PUSH_GROUP( "GamePlayManager::BonusMissionInfo" );
 int missionNum = GetMissionNumByName( missionName );
     rAssert( missionNum >= 0 && missionNum >= MAX_MISSIONS && missionNum < MAX_BONUS_MISSIONS + MAX_MISSIONS );
 
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' ReplayableBonusMissions hack: a completed bonus mission is offered again after a level
+    // load (one-shot ones too: not removed here); a mod passing 0 for one-shot gets it back straight away
+    static const bool s_replayable = shar_ModHackRequired( "ReplayableBonusMissions" ) != 0;
+#else
+    static const bool s_replayable = false;
+#endif
     if ( missionNum >= MAX_MISSIONS )
     {
-        if (strcmp(missionName,"bm1") ==0)
+        if (strcmp(missionName,"bm1") ==0 && !s_replayable)
         {
             if (GetCharacterSheetManager()->QueryBonusMissionCompleted(GetMissionManager()->GetCurrentLevelIndex()) == true)
             {
@@ -2186,7 +2196,7 @@ int missionNum = GetMissionNumByName( missionName );
             mBonusMissions[ missionIndex ].SetUpAlternateIcon( alternateIconName, charPos );
         }
 
-        mBonusMissions[ missionIndex ].SetCompleted( wasCompletedAlready );
+        mBonusMissions[ missionIndex ].SetCompleted( wasCompletedAlready && !( s_replayable && isOneShot ) );
 
     }
 MEMTRACK_POP_GROUP( "GamePlayManager::BonusMissionInfo" );
@@ -3105,7 +3115,7 @@ void GameplayManager::SetPostLevelFMV( const char* FileName )
     }
     else
     {
-        strcpy( mPostLevelFMV, FileName );
+        snprintf(mPostLevelFMV, sizeof(mPostLevelFMV), "%s", FileName);
     }
 }
 
@@ -3182,7 +3192,7 @@ int  GameplayManager::UpdateVDU()
                 {
                     GetVehicleCentral()->RemoveVehicleFromActiveList(mVDU.mpVehicle[i]);
 
-                    if( mVDU.mpVehicle[i]->mVehicleID == VehicleEnum::HUSKA )
+                    if( mVDU.mpVehicle[i]->IsHuskModel() )
                     {
                         GetVehicleCentral()->mHuskPool.FreeHusk(mVDU.mpVehicle[i]);
                     }
@@ -3203,7 +3213,7 @@ int GameplayManager::MDKVDU()
         if (mVDU.mpVehicle[i] != NULL)
         {
             GetVehicleCentral()->RemoveVehicleFromActiveList(mVDU.mpVehicle[i]);
-            if( mVDU.mpVehicle[i]->mVehicleID == VehicleEnum::HUSKA )
+            if( mVDU.mpVehicle[i]->IsHuskModel() )
             {
                 GetVehicleCentral()->mHuskPool.FreeHusk(mVDU.mpVehicle[i]);
             }

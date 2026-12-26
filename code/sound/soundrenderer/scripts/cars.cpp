@@ -1,7 +1,102 @@
 #include <sound/soundrenderer/soundrenderingmanager.h>
 #include <sound/avatar/carsoundparameters.h>
+#include <modstream.h>
+#include <SDL_log.h>
+#include <string>
+#include <cmath>
 
 namespace Sound {
+
+// The VR build compiles stock SPT files into C++. Read replacement scripts
+// at the same point, while their namespace and loading cluster are active.
+bool daSoundRenderingManager::RunModSoundScript(const char* name, bool tuning)
+{
+    char path[128];
+    snprintf(path,sizeof(path),"sound/scripts/%s.spt",name);
+    SharModFile file={};
+    const char* redirect=nullptr;
+    int result=shar_ModTakeResolved(path,&file,&redirect);
+    if(result!=SHAR_MOD_FILE) return result==SHAR_MOD_MISSING;
+    ModStream stream(file);
+    if(file.size>16*1024*1024 || stream.Seek(0,SEEK_SET)<0) return false;
+    std::string text(file.size,'\0');
+    if(file.size && stream.Read(&text[0],1,file.size)!=file.size) return false;
+    size_t pos=0;
+    auto token=[&]() -> std::string {
+        for(;;) {
+            pos=text.find_first_not_of(" \t\r\n,",pos);
+            if(pos==std::string::npos) return {};
+            if(text.compare(pos,2,"//")) break;
+            pos=text.find('\n',pos);
+        }
+        char ch=text[pos++];
+        if(strchr("{}()",ch)) return std::string(1,ch);
+        bool quoted=ch=='"';
+        size_t start=quoted?pos:pos-1;
+        pos=text.find_first_of(quoted?"\"":" \t\r\n,{}()",pos);
+        std::string value=text.substr(start,pos-start);
+        if(quoted && pos!=std::string::npos) ++pos;
+        return value;
+    };
+    unsigned loaded=0;
+    while(token()=="create") {
+        std::string type=token();
+        if(token()!="named") break;
+        std::string id=token();
+        if(id.empty() || token()!="{") break;
+        daSoundResourceData* sound=nullptr;
+        carSoundParameters* car=nullptr;
+        if(!m_pCurrentNameSpace->GetInstance(id.c_str())) {
+            if(tuning && type=="carSoundParameters") car=&Create<carSoundParameters>(id.c_str());
+            if(!tuning && type=="daSoundResourceData") sound=&Create<daSoundResourceData>(id.c_str());
+            if(car || sound) ++loaded;
+        }
+        unsigned files=0;
+        for(;;) {
+            std::string op=token();
+            if(op.empty() || op=="}" || token()!="(") break;
+            std::string a=token(),b,c;
+            if(a==")") continue;
+            b=token();
+            if(b!=")") {
+                c=token();
+                if(c!=")" && token()!=")") break;
+            }
+            float x=strtof(a.c_str(),nullptr),y=strtof(b.c_str(),nullptr),z=strtof(c.c_str(),nullptr);
+            if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)) continue;
+            if(sound) {
+                if(op=="AddFilename" && files<DASound_MaxNumSoundResourceFiles) {
+                    sound->AddFilename(a.c_str(),b==")"?1.f:y);
+                    ++files;
+                }
+                if(op=="SetStreaming") sound->SetStreaming(a=="true" || a=="1");
+                if(op=="SetLooping") sound->SetLooping(a=="true" || a=="1");
+                if(op=="SetTrim") sound->SetTrim(x);
+            }
+            if(!car) continue;
+#define CLIP(method) if(op==#method) car->method(a.c_str())
+            CLIP(SetEngineClipName); CLIP(SetEngineIdleClipName); CLIP(SetHornClipName);
+            CLIP(SetDamagedEngineClipName); CLIP(SetOverlayClipName);
+            CLIP(SetRoadSkidClipName); CLIP(SetDirtSkidClipName);
+#undef CLIP
+            if(op=="SetReversePitchRange") car->SetReversePitchRange(x,y);
+            if(op=="SetReversePitchCapKmh") car->SetReversePitchCapKmh(x);
+            if(op=="SetIdleEnginePitch") car->SetIdleEnginePitch(x);
+            if(op=="SetAttackTimeMsecs") car->SetAttackTimeMsecs(x);
+            if(op=="SetDelayTimeMsecs" && x>=0 && x<1e6f) car->SetDelayTimeMsecs((unsigned)x);
+            if(op=="SetDecayTimeMsecs") car->SetDecayTimeMsecs(x);
+            if(op=="SetDecayFinishTrim") car->SetDecayFinishTrim(x);
+            if(op=="SetDownshiftDamperSize") car->SetDownshiftDamperSize(x);
+            if(x>=1 && x<=6) {
+                if(op=="SetShiftPoint") car->SetShiftPoint((unsigned)x,y);
+                if(op=="SetGearPitchRange") car->SetGearPitchRange((unsigned)x,y,z);
+                if(op=="SetGearShiftPitchDrop") car->SetGearShiftPitchDrop((unsigned)x,y);
+            }
+        }
+    }
+    SDL_Log("Mod audio: %s loaded %u objects",path,loaded);
+    return loaded || !file.size;
+}
 
 #pragma GCC push_options
 #pragma GCC optimize("01")
@@ -68,7 +163,9 @@ void daSoundRenderingManager::RunCarSoundScripts( void )
     loader->SetCurrentCluster( SC_WAGONA );
     #include "wagona.inl"
     loader->SetCurrentCluster( SC_HBIKE_V );
+    if(!RunModSoundScript("hbike_v")) {
     #include "hbike_v.inl"
+    }
     loader->SetCurrentCluster( SC_BURNS_V );
     #include "burns_v.inl"
     loader->SetCurrentCluster( SC_HONOR_V );
@@ -150,7 +247,9 @@ void daSoundRenderingManager::RunCarSoundScripts( void )
     loader->SetCurrentCluster( SC_KNIGH_V );
     #include "knigh_v.inl"
     loader->SetCurrentCluster( SC_MONO_V );
+    if(!RunModSoundScript("mono_v")) {
     #include "mono_v.inl"
+    }
     loader->SetCurrentCluster( SC_OBLIT_V );
     #include "oblit_v.inl"
     loader->SetCurrentCluster( SC_ROCKE_V );

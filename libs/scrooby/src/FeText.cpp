@@ -109,7 +109,13 @@ void FeText::AddHardCodedString( const char* string )
     pHardCoded = new FeTextChildHardCodedString( stringToSet );
     
     AddChild( pHardCoded );
-    ResetText();
+    // Menu entries can be appended before the text style has loaded.
+    // Display recalculates wrapping once the font is available.
+    m_isDirty = true;
+    if( mFont )
+    {
+        ResetText();
+    }
 }
 
 void FeText::AddTextBibleString( unsigned int textBibleResourceID, const char* stringID )

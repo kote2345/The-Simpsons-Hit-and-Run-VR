@@ -11,6 +11,8 @@
 
 #include <vr/vulkan/openxr_vulkan_context.h>
 #include <vr/vulkan/material_pipeline.h>
+#include <pddi/vulkan/shaders/refract_single_spv.h>
+#include <pddi/vulkan/shaders/refract_multiview_spv.h>
 #include <vr/vulkan/material_uniforms.h>
 #include <vr/openxrmanager.h>
 #include <SDL.h>
@@ -98,7 +100,8 @@ VulkanContext::VulkanContext()
       mDrawUniformMapped(NULL),
       // GPU-skinned draws carry a 25-matrix palette. Keep enough per-frame
       // arena space for dense city scenes without dropping late draw calls.
-      mDrawUniformSize(16u*1024u*1024u),
+      // Each in-flight frame needs its own segment, including shadow draws.
+      mDrawUniformSize(FrameArenaCount*16u*1024u*1024u),
       mDrawUniformOffset(0),
       mDrawUniformEnd(0),
       mDrawUniformAlignment(256),
@@ -521,7 +524,7 @@ bool VulkanContext::Initialize(XrInstance xrInstance, XrSystemId systemId,
     drawAllocate.pSetLayouts=&mShadowSetLayout;
     if(vkAllocateDescriptorSets(mDevice,&drawAllocate,&mShadowDescriptorSet)!=VK_SUCCESS)
     { VKXR_ERROR("shadow descriptor allocation failed"); Shutdown(); return false; }
-    VkDescriptorBufferInfo drawBufferInfo={mDrawUniformBuffer,0,2816};
+    VkDescriptorBufferInfo drawBufferInfo={mDrawUniformBuffer,0,sizeof(float)*FullMaterialUniformFloatCount};
     VkWriteDescriptorSet drawWrite={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     drawWrite.dstSet=mDrawDescriptorSet; drawWrite.dstBinding=0; drawWrite.descriptorCount=1;
     drawWrite.descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -1087,11 +1090,7 @@ bool VulkanContext::BeginOffscreenTarget(VkImage image,bool initialized)
 {
     if(!mPddiEyeActive || !image) return false;
     mLdrOffscreenTargets.insert(image);
-    if(mPddiRenderPassActive)
-    {
-        vkCmdEndRenderPass(mCommandBuffer);
-        mPddiRenderPassActive=false;
-    }
+    EndActiveRenderPass();
     VkImageMemoryBarrier barrier={VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.srcAccessMask=initialized?VK_ACCESS_SHADER_READ_BIT:0;
     barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1121,11 +1120,7 @@ bool VulkanContext::EndOffscreenTarget(VkImage image)
 {
     if(!mPddiEyeActive || !image) return false;
     mLdrOffscreenTargets.erase(image);
-    if(mPddiRenderPassActive)
-    {
-        vkCmdEndRenderPass(mCommandBuffer);
-        mPddiRenderPassActive=false;
-    }
+    EndActiveRenderPass();
     VkImageMemoryBarrier barrier={VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
@@ -1448,6 +1443,58 @@ bool VulkanContext::DrawShadowGeometry(VkBuffer vertexBuffer,VkBuffer indexBuffe
     return true;
 }
 
+VkDescriptorSet VulkanContext::CaptureScene(VkImage image,VkFormat format,uint32_t w,uint32_t h,uint32_t layer)
+{
+    auto& c=mSceneCopy;
+    const uint32_t layers=layer==2?2:1;
+    if(c.image && (c.width!=w || c.height!=h || c.format!=format || (c.layer==2)!=(layer==2))) {
+        DestroyTexture(c.image,c.memory,c.view,c.sampler,c.set);
+        c={};
+    }
+    if(!c.image) {
+        if(!CreateTexture2DArray(w,h,layers,&c.image,&c.memory,&c.view,&c.sampler,&c.set,format)) {
+            c={};
+            return VK_NULL_HANDLE;
+        }
+        c.width=w; c.height=h; c.format=format;
+    }
+    if(c.serial==mEyeSerial && c.source==image && c.layer==layer) return c.set;
+    EndActiveRenderPass();
+    VkImageMemoryBarrier b[2]={};
+    for(auto& barrier:b) {
+        barrier.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,layers};
+    }
+    b[0].image=image;
+    b[0].subresourceRange.baseArrayLayer=layer==2?0:layer;
+    b[0].oldLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    b[0].newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b[0].srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    b[0].dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    b[1].image=c.image;
+    b[1].oldLayout=c.source?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
+    b[1].newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b[1].srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    b[1].dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    const auto stages=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    vkCmdPipelineBarrier(mCommandBuffer,stages,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,b);
+    VkImageCopy region={};
+    region.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,b[0].subresourceRange.baseArrayLayer,layers};
+    region.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,layers};
+    region.extent={w,h,1};
+    vkCmdCopyImage(mCommandBuffer,image,b[0].newLayout,c.image,b[1].newLayout,1,&region);
+    b[1].oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    for(auto& barrier:b) {
+        std::swap(barrier.oldLayout,barrier.newLayout);
+        std::swap(barrier.srcAccessMask,barrier.dstAccessMask);
+    }
+    b[0].dstAccessMask|=VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    vkCmdPipelineBarrier(mCommandBuffer,VK_PIPELINE_STAGE_TRANSFER_BIT,stages,0,0,nullptr,0,nullptr,2,b);
+    c.source=image; c.layer=layer; c.serial=mEyeSerial;
+    return c.set;
+}
+
 bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
                                      uint32_t width,uint32_t height,
                                      uint32_t arrayLayer,VkBuffer vertexBuffer,
@@ -1546,8 +1593,18 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     // Match GLES program selection by active material features. Variant 1 is
     // the minimal unlit path, variant 2 keeps lighting/fog but drops all
     // layer/reflection varyings and samplers, and variant 0 is the full path.
-    const MaterialPipelineSelection materialPipeline=
+    MaterialPipelineSelection materialPipeline=
         SelectMaterialPipeline(material,mShadowReceiverEnabled);
+    bool refract=false;
+    if(material.refractBlend>0 && !material.hudPass && !vehicleCubeTarget &&
+       mPddiEyeActive && !mPipelinePrewarm && !mLdrOffscreenTargets.count(image) &&
+       !(mColourClearMask & (multiview?3u:1u<<arrayLayer))) {
+        if(auto scene=CaptureScene(image,format,width,height,arrayLayer)) {
+            reflectionSet=scene;
+            refract=true;
+            materialPipeline={MaterialTechnology::Legacy,GeometryProgram::Lit,2,255,true};
+        }
+    }
     // HUD/compact programs only use sets 0 and 1. World programs use up
     // to set 6; the cube sampler is binding 3 of set 5, not a separate set 7.
     const uint32_t layoutSetCount=(materialPipeline.geometry==GeometryProgram::Hud ||
@@ -1801,7 +1858,9 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     const ShaderBinary vertexShader=GetMaterialVertexShader(materialPipeline,multiview);
     smi.codeSize=vertexShader.bytes; smi.pCode=vertexShader.words;
     if(vkCreateShaderModule(mDevice,&smi,NULL,&vertexModule)!=VK_SUCCESS) break;
-    const ShaderBinary fragmentShader=GetMaterialFragmentShader(materialPipeline);
+    const ShaderBinary fragmentShader=!refract?GetMaterialFragmentShader(materialPipeline):
+        multiview?ShaderBinary{refract_multiview_spv,sizeof(refract_multiview_spv)}:
+                  ShaderBinary{refract_single_spv,sizeof(refract_single_spv)};
     smi.codeSize=fragmentShader.bytes; smi.pCode=fragmentShader.words;
     if(vkCreateShaderModule(mDevice,&smi,NULL,&fragmentModule)!=VK_SUCCESS) break;
     VkPipelineShaderStageCreateInfo stages[2]={};
@@ -1952,6 +2011,37 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     }
     }
     if(mPipelinePrewarm) { success=true; break; }
+    // Check all fallible allocations before recording references to a new
+    // framebuffer/pipeline. On failure the uncached objects are freed below.
+    // Even compact shaders bind the full dynamic descriptor range.
+    const VkDeviceSize drawOffset=(mDrawUniformOffset+mDrawUniformAlignment-1)&
+                                  ~(mDrawUniformAlignment-1);
+    if(drawOffset+sizeof(float)*FullMaterialUniformFloatCount>mDrawUniformEnd)
+    {
+        static uint64_t lastWarning=0;
+        if(lastWarning!=mEyeSerial)
+        {
+            lastWarning=mEyeSerial;
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"Vulkan draw uniform segment exhausted at %llu",
+                         static_cast<unsigned long long>(drawOffset));
+        }
+        break;
+    }
+    VkDescriptorSet packed=VK_NULL_HANDLE;
+    if(layoutSetCount==4)
+    {
+        if(!mActiveFrameArena)break;
+        if(!mActiveFrameArena->materialPool) {
+            VkDescriptorPoolSize size={VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,65536};
+            VkDescriptorPoolCreateInfo info={VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            info.maxSets=16384;info.poolSizeCount=1;info.pPoolSizes=&size;
+            if(vkCreateDescriptorPool(mDevice,&info,NULL,&mActiveFrameArena->materialPool)!=VK_SUCCESS)break;
+        }
+        VkDescriptorSetAllocateInfo allocate={VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocate.descriptorPool=mActiveFrameArena->materialPool;
+        allocate.descriptorSetCount=1;allocate.pSetLayouts=&mMaterialSetLayout;
+        if(vkAllocateDescriptorSets(mDevice,&allocate,&packed)!=VK_SUCCESS)break;
+    }
     const bool batched=mPddiEyeActive;
     if(!batched)
     {
@@ -2078,18 +2168,6 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     }
     if(layoutSetCount==4)
     {
-        if(!mActiveFrameArena)break;
-        if(!mActiveFrameArena->materialPool) {
-            VkDescriptorPoolSize size={VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,65536};
-            VkDescriptorPoolCreateInfo info={VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-            info.maxSets=16384;info.poolSizeCount=1;info.pPoolSizes=&size;
-            if(vkCreateDescriptorPool(mDevice,&info,NULL,&mActiveFrameArena->materialPool)!=VK_SUCCESS)break;
-        }
-        VkDescriptorSet packed=VK_NULL_HANDLE;
-        VkDescriptorSetAllocateInfo allocate={VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        allocate.descriptorPool=mActiveFrameArena->materialPool;
-        allocate.descriptorSetCount=1;allocate.pSetLayouts=&mMaterialSetLayout;
-        if(vkAllocateDescriptorSets(mDevice,&allocate,&packed)!=VK_SUCCESS)break;
         const VkDescriptorSet sources[4]={reflectionSet?reflectionSet:mFallbackDescriptorSet,
             topTextureSet?topTextureSet:mFallbackDescriptorSet,
             lightMapSet?lightMapSet:mFallbackDescriptorSet,
@@ -2117,7 +2195,7 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     std::memcpy(transformConstants+16,transformConstants,sizeof(float)*16);
     rmt::Matrix normalMatrix;
     normalMatrix.Identity();
-    if(material.lit || material.reflectionEnabled || enhancedShading)
+    if(material.lit || material.reflectionEnabled || enhancedShading || refract)
     {
         rmt::Matrix modelViewMatrix;
         std::memcpy(modelViewMatrix.m[0],modelview,sizeof(float)*16);
@@ -2132,6 +2210,11 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
             SharOpenXR::GetReflectionMode()==2};
     const size_t materialUniformSize=
         PackMaterialUniforms(materialPipeline,uniformInput,constants);
+    if(refract) {
+        std::memcpy(constants+40,material.refractTint,sizeof(material.refractTint));
+        constants[44]=material.refractIndex;
+        constants[45]=material.refractBlend;
+    }
     if(multiview)
     {
         rmt::Matrix stereoProjection[2],viewAdjustment[2];
@@ -2154,9 +2237,6 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
             multiply(stereoProjection[1].m[0],adjusted,transformConstants+16);
         }
     }
-    const VkDeviceSize drawOffset=(mDrawUniformOffset+mDrawUniformAlignment-1)&
-                                  ~(mDrawUniformAlignment-1);
-    if(drawOffset+materialUniformSize>mDrawUniformEnd) break;
     std::memcpy(static_cast<unsigned char*>(mDrawUniformMapped)+drawOffset,
                 constants,materialUniformSize);
     mDrawUniformOffset=drawOffset+materialUniformSize;
@@ -2180,7 +2260,7 @@ bool VulkanContext::DrawPddiGeometry(VkImage image,VkFormat format,
     // testing leaves the guaranteed outer contour visible. Alpha-blended
     // geometry stays single-pass because an expanded hull around billboard
     // quads would expose their rectangular mesh rather than the texture shape.
-    if(batched && !vehicleCubeTarget && material.enhancedMaterialModel==3 &&
+    if(!refract && batched && !vehicleCubeTarget && material.enhancedMaterialModel==3 &&
        material.enhancedMaterialProfile!=0 &&
        material.blendMode==0)
     {
@@ -2354,14 +2434,14 @@ bool VulkanContext::CreateTexture2D(uint32_t width,uint32_t height,
 bool VulkanContext::CreateTexture2DArray(uint32_t width,uint32_t height,uint32_t layers,
                                          VkImage* image,VkDeviceMemory* memory,
                                          VkImageView* view,VkSampler* sampler,
-                                         VkDescriptorSet* descriptorSet)
+                                         VkDescriptorSet* descriptorSet,VkFormat format)
 {
     std::lock_guard<std::recursive_mutex> guard(mGraphicsMutex);
     if(!IsInitialized() || !width || !height || !layers) return false;
     *image=VK_NULL_HANDLE; *memory=VK_NULL_HANDLE; *view=VK_NULL_HANDLE;
     *sampler=VK_NULL_HANDLE; *descriptorSet=VK_NULL_HANDLE;
     VkImageCreateInfo ii={VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ii.imageType=VK_IMAGE_TYPE_2D; ii.format=VK_FORMAT_R8G8B8A8_UNORM;
+    ii.imageType=VK_IMAGE_TYPE_2D; ii.format=format;
     ii.extent={width,height,1}; ii.mipLevels=1; ii.arrayLayers=layers;
     ii.samples=VK_SAMPLE_COUNT_1_BIT; ii.tiling=VK_IMAGE_TILING_OPTIMAL;
     ii.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -2867,6 +2947,9 @@ void VulkanContext::Shutdown()
     {
         vkDeviceWaitIdle(mDevice);
         mPendingTextureUploads.clear();
+        auto& c=mSceneCopy;
+        if(c.image) DestroyTexture(c.image,c.memory,c.view,c.sampler,c.set);
+        c={};
         mPendingUploadBytes=0;
         if(mTextureUploadMapped) vkUnmapMemory(mDevice,mTextureUploadMemory);
         mTextureUploadMapped=NULL;

@@ -36,6 +36,7 @@ public:
     virtual void AddRef();
     virtual void Release();
     virtual int GetLastError();
+    int GetRefCount() const { return refCount; }
 
 protected:
     virtual ~pddiObject();

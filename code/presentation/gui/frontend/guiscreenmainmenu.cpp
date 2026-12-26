@@ -57,6 +57,12 @@ extern void ScroobySetVrFrontendWorldPure3dObject(Scrooby::Pure3dObject* object)
 #include <Text.h>
 
 #include <string.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#ifndef RAD_DEMO
+#include "moddialog.h"
+#endif
+#endif
 
 //===========================================================================
 // Global Data, Local Data, Local Classes
@@ -231,6 +237,12 @@ MEMTRACK_PUSH_GROUP( "CGUIScreenMainMenu" );
     Scrooby::Text* mainMenuText = dynamic_cast<Scrooby::Text*>( m_pMenu->GetMenuItem( MENU_ITEM_MAIN_MENU )->GetItem() );
     rAssert( mainMenuText != NULL );
     mainMenuText->SetTextMode( Scrooby::TEXT_WRAP );
+#if defined(RAD_MOD_FILES) && !defined(RAD_DEMO)
+    if(mainMenuText->GetNumOfStrings()==MAIN_MENU_RESUME_GAME)
+        mainMenuText->AddHardCodedString("RESUME GAME");
+    if(mainMenuText->GetNumOfStrings()==MAIN_MENU_MODS) mainMenuText->AddHardCodedString("MODS");
+    else if(mainMenuText->GetNumOfStrings()>MAIN_MENU_MODS) mainMenuText->SetString(MAIN_MENU_MODS,"MODS");
+#endif
 
 #ifdef RAD_DEMO
     m_pMenu->SetSelectionValueCount( MENU_ITEM_MAIN_MENU, NUM_MAIN_MENU_SELECTIONS );
@@ -364,6 +376,9 @@ MEMTRACK_POP_GROUP( "CGUIScreenMainMenu" );
 //===========================================================================
 CGuiScreenMainMenu::~CGuiScreenMainMenu()
 {
+#if defined(RAD_MOD_FILES) && !defined(RAD_DEMO)
+    delete m_modDialog;
+#endif
 #if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
     ScroobySetVrFrontendWorldPure3dObject( NULL );
 #endif
@@ -504,6 +519,24 @@ void CGuiScreenMainMenu::HandleMessage
 
     if( m_state == GUI_WINDOW_STATE_RUNNING )
     {
+#if defined(RAD_MOD_FILES) && !defined(RAD_DEMO)
+        if(m_modDialog && IsControllerMessage(message) &&
+           message!=GUI_MSG_CONTROLLER_CONNECT && message!=GUI_MSG_CONTROLLER_DISCONNECT)
+        {
+            if(!m_modDialog->Input(message))
+            {
+                delete m_modDialog;
+                m_modDialog=nullptr;
+            }
+            return;
+        }
+        if(message==GUI_MSG_CONTROLLER_SELECT && m_pMenu->GetSelection()==MENU_ITEM_MAIN_MENU &&
+           m_pMenu->GetSelectionValue(MENU_ITEM_MAIN_MENU)==MAIN_MENU_MODS)
+        {
+            m_modDialog=new ModDialog(m_pScroobyScreen,dynamic_cast<Scrooby::Text*>(m_pMenu->GetMenuItem(MENU_ITEM_MAIN_MENU)->GetItem()));
+            return;
+        }
+#endif
         switch( message )
         {
             case GUI_MSG_UPDATE:
@@ -541,15 +574,25 @@ void CGuiScreenMainMenu::HandleMessage
             {
                 if( param1 == MENU_ITEM_MAIN_MENU )
                 {
+#if defined(RAD_MOD_FILES) && !defined(RAD_DEMO)
+                    if(param2==MAIN_MENU_RESUME_GAME && !GetGameDataManager()->IsGameLoaded())
+                    {
+                        m_pMenu->SetSelectionValue(0,m_lastMenuValue==MAIN_MENU_MODS?MAIN_MENU_NEW_GAME:MAIN_MENU_MODS);
+                        return;
+                    }
+                    m_lastMenuValue=param2;
+#endif
                     // turn on new glow item
                     //
                     this->TurnOnGlowItems( (1 << param2) );
 
 #ifndef RAD_DEMO
-                    if( param2 == MAIN_MENU_MINI_GAME ) // special case for mini-game
+                    if( param2 == MAIN_MENU_MINI_GAME ||
+                        (param2 == MAIN_MENU_LOAD_GAME && shar_ModHackRequired("NoSavedGames")) )
                     {
-                        if( !GetCharacterSheetManager()->IsMiniGameUnlocked() &&
-                            !CommandLineOptions::Get( CLO_SKIP_FE ) )
+                        if( param2 == MAIN_MENU_LOAD_GAME ||
+                            (!GetCharacterSheetManager()->IsMiniGameUnlocked() &&
+                             !CommandLineOptions::Get( CLO_SKIP_FE )) )
                         {
                             // don't turn on glowing track
                             //
@@ -780,8 +823,13 @@ CGuiScreenMainMenu::InitMenu()
     bool isGameLoaded = GetGameDataManager()->IsGameLoaded();
 
     rAssert( m_pMenu != NULL );
+#ifdef RAD_MOD_FILES
+    m_pMenu->SetSelectionValueCount(MENU_ITEM_MAIN_MENU,NUM_MAIN_MENU_SELECTIONS);
+    m_lastMenuValue=isGameLoaded?MAIN_MENU_RESUME_GAME:MAIN_MENU_NEW_GAME;
+#else
     m_pMenu->SetSelectionValueCount( MENU_ITEM_MAIN_MENU,
                                      isGameLoaded ? NUM_MAIN_MENU_SELECTIONS : NUM_MAIN_MENU_SELECTIONS - 1 );
+#endif
 
     m_pMenu->SetSelectionValue( MENU_ITEM_MAIN_MENU,
                                 isGameLoaded ? MAIN_MENU_RESUME_GAME : MAIN_MENU_NEW_GAME );

@@ -123,6 +123,12 @@
 
 #include <contexts/context.h>
 #include <render/DSG/StatePropDSG.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#include <shar_modxml.h>
+#include <shar_modshops.h>
+#include <shar_modcards.h>
+#endif
 
 #ifdef RAD_ANDROID
 #include <input/touch/touchcontextresolver.h>
@@ -153,6 +159,59 @@ static CarPurchaseDialogueStuff s_carPurchaseConvNames[] =
     { ::radMakeKey32( "swine" ),     tEntity::MakeUID( "reward_kearney" ) },
     { 0, tEntity::MakeUID( "zombie" ) }   // No conversation for zombies
 };
+
+#ifdef RAD_MOD_FILES
+// Linux port: Mod Launcher CustomShopSupport <PhoneBooth>/<SkinShop> selectors name a booth's or shop's locator
+static int ModShopLocatorMatch( const char* selectorLocator, void* context )
+{
+    return static_cast< ActionEventLocator* >( context )->IsNamed( selectorLocator ) ? 1 : 0;
+}
+
+// Linux port: Mod Launcher CustomShopSupport.xml, <CarShop Level="1" Character="reward_x" Conversation="y"/>:
+// replaces a level's car seller (Conversation="" for none). Read once, on the first car purchase.
+static void ApplyModCarShops()
+{
+    static bool s_applied = false;
+    if( s_applied )
+    {
+        return;
+    }
+    s_applied = true;
+
+    char* text = shar_ModConfig( "CustomShopSupport.xml" );
+    if( text == NULL )
+    {
+        return;
+    }
+    SharXmlReader reader = { text, 0 };
+    SharXmlElement e;
+    while( shar_XmlNext( &reader, &e ) )
+    {
+        if( !shar_XmlIs( &e, "CarShop" ) )
+        {
+            continue;
+        }
+        char level[ 16 ], character[ 64 ], conversation[ 64 ];
+        if( !shar_XmlAttr( &e, "Level", level, sizeof( level ) ) ||
+            !shar_XmlAttr( &e, "Character", character, sizeof( character ) ) )
+        {
+            continue;
+        }
+        if( !shar_XmlAttr( &e, "Conversation", conversation, sizeof( conversation ) ) )
+        {
+            conversation[ 0 ] = '\0';
+        }
+        int index = atoi( level ) - 1;
+        if( index < 0 || index >= static_cast< int >( sizeof( s_carPurchaseConvNames ) / sizeof( s_carPurchaseConvNames[ 0 ] ) ) )
+        {
+            continue;
+        }
+        s_carPurchaseConvNames[ index ].convName = conversation[ 0 ] != '\0' ? ::radMakeKey32( conversation ) : 0;
+        s_carPurchaseConvNames[ index ].sellerName = tEntity::MakeUID( character );
+    }
+    free( text );
+}
+#endif
 
 struct AnimSwitchSoundData
 {
@@ -2609,7 +2668,14 @@ SummonVehiclePhone::SummonVehiclePhone( ActionEventLocator* pActionEventLocator 
 {
     rmt::Vector pos;
     pActionEventLocator->GetLocation( &pos );
+#ifdef RAD_MOD_FILES
+    // Mod Launcher CustomShopSupport: a <PhoneBooth Drawable="..."> for this booth replaces its icon
+    const SharShop* modShop = shar_ModShop( SHAR_SHOP_PHONE_BOOTH, GetGameplayManager()->GetCurrentLevelIndex() + 1,
+                                            ModShopLocatorMatch, pActionEventLocator );
+    mPhoneIcon.Init( modShop != NULL && modShop->drawable[ 0 ] != '\0' ? modShop->drawable : "phone_icon", pos );
+#else
     mPhoneIcon.Init( "phone_icon", pos );
+#endif
 
     // register phone booth icon on HUD map
     //
@@ -2669,7 +2735,7 @@ bool SummonVehiclePhone::Create( tEntityStore* inStore /* = 0  */ )
 {
     tUID nameUID = tEntity::MakeUID(mpActionEventLocator->GetObjName());
     unsigned int i;
-    for ( i = 0; i < ActionButtonManager::MAX_ACTIONS; ++i )
+    for ( i = 0; i < ActionButtonManager::GetMaxActions(); ++i )
     {
         if ( GetActionButtonManager()->GetActionByIndex( i ) )
         {
@@ -2775,6 +2841,9 @@ bool SummonVehiclePhone::OnButtonPressed( Character* pCharacter, Sequencer* pSeq
     //check if we can use the phone booth.
     if ( sbEnabled && GetGameplayManager()->QueryPhoneBoothsEnabled() )
     {
+#ifdef RAD_MOD_FILES
+        shar_ModShopSetCurrent( SHAR_SHOP_PHONE_BOOTH, mpActionEventLocator );
+#endif
         // clear out any unneeded characters here (mainly to remove characters 
         // from completed bonus missions in case we need their car)
         GetCharacterManager()->GarbageCollect(true);
@@ -3710,6 +3779,9 @@ void CollectibleFood::OnCollectEffects( Character* pCharacter )
 
 AnimatedIcon* CollectibleCard::mAnimatedCollectionThing = NULL;
 unsigned int CollectibleCard::mCollectibleCardCount = 0;
+#ifdef RAD_MOD_FILES
+AnimatedIcon* CollectibleCard::sModCollectionPlaying = NULL;
+#endif
 
 
 /*
@@ -3729,6 +3801,9 @@ CollectibleCard::CollectibleCard( ActionEventLocator* pActionEventLocator )
 Collectible( pActionEventLocator )
 {  
     mCollectibleCardCount++;
+#ifdef RAD_MOD_FILES
+    mModCollectionThing = NULL;
+#endif
 }
 /*
 ==============================================================================
@@ -3745,6 +3820,14 @@ Return:         CollectibleCard
 CollectibleCard::~CollectibleCard()
 {
     mCollectibleCardCount--;
+#ifdef RAD_MOD_FILES
+    if( sModCollectionPlaying == mModCollectionThing )
+    {
+        sModCollectionPlaying = NULL;
+    }
+    delete mModCollectionThing;
+    mModCollectionThing = NULL;
+#endif
 
     if ( mCollectibleCardCount == 0 )
     {
@@ -3774,7 +3857,7 @@ MEMTRACK_PUSH_GROUP( "Collectible - Cards" );
     bool found = false;
     tUID nameUID = tEntity::MakeUID(mpActionEventLocator->GetObjName());
     unsigned int i;
-    for ( i = 0; i < ActionButtonManager::MAX_ACTIONS; ++i )
+    for ( i = 0; i < ActionButtonManager::GetMaxActions(); ++i )
     {
         if ( GetActionButtonManager()->GetActionByIndex( i ) )
         {
@@ -3812,9 +3895,26 @@ MEMTRACK_PUSH_GROUP( "Collectible - Cards" );
 
         mAnimatedIcon = new(GMA_LEVEL_OTHER) AnimatedIcon();
 
+        const char* idleDrawable = "card_idle";
+#ifdef RAD_MOD_FILES
+        // Linux port: mods' CustomCollectorCardSupport: this card's Drawable / CollectDrawable (its own icon: the
+        // game's collection effect is one for every card)
+        const SharModCard* modCard = card != NULL ?
+            shar_ModCollectorCard( static_cast< int >( card->GetLevel() ) - 1, static_cast< int >( card->GetLevelID() ) - 1 ) : NULL;
+        if( modCard != NULL && modCard->drawable[ 0 ] != '\0' )
+        {
+            idleDrawable = modCard->drawable;
+        }
+        if( modCard != NULL && modCard->collectDrawable[ 0 ] != '\0' && mModCollectionThing == NULL )
+        {
+            mModCollectionThing = new(GMA_LEVEL_OTHER) AnimatedIcon();
+            mModCollectionThing->Init( modCard->collectDrawable, rmt::Vector(0.0f, 0.0f, 0.0f), false, true );
+        }
+#endif
+
         rmt::Vector pos;
         mpActionEventLocator->GetLocation( &pos );
-        mAnimatedIcon->Init( "card_idle", pos, true );
+        mAnimatedIcon->Init( idleDrawable, pos, true );
 
         if ( mAnimatedCollectionThing == NULL )
         {
@@ -3854,11 +3954,17 @@ void CollectibleCard::OnCollectEffects( Character* pCharacter )
 
     if ( mAnimatedCollectionThing )
     {
-        mAnimatedCollectionThing->Reset();
+        AnimatedIcon* collectionThing = mAnimatedCollectionThing;
+        if( mModCollectionThing )
+        {
+            collectionThing = mModCollectionThing;
+            sModCollectionPlaying = mModCollectionThing;
+        }
+        collectionThing->Reset();
         rmt::Vector pos;
         mpActionEventLocator->GetLocation( &pos );
-        mAnimatedCollectionThing->ShouldRender( true );
-        mAnimatedCollectionThing->Move( pos );
+        collectionThing->ShouldRender( true );
+        collectionThing->Move( pos );
     }
 
     GetEventManager()->TriggerEvent( EVENT_CARD_COLLECTED, reinterpret_cast<void*>( collectedCard ) );
@@ -3888,6 +3994,12 @@ void CollectibleCard::UpdateThing( unsigned int milliseconds )
     {
         mAnimatedCollectionThing->Update( milliseconds );
     }
+#ifdef RAD_MOD_FILES
+    if ( sModCollectionPlaying )
+    {
+        sModCollectionPlaying->Update( milliseconds );
+    }
+#endif
 }
 
 
@@ -3961,7 +4073,7 @@ MEMTRACK_PUSH_GROUP( "Wrench - Icon" );
     bool found = false;
     tUID nameUID = tEntity::MakeUID(mpActionEventLocator->GetObjName());
     unsigned int i;
-    for ( i = 0; i < ActionButtonManager::MAX_ACTIONS; ++i )
+    for ( i = 0; i < ActionButtonManager::GetMaxActions(); ++i )
     {
         if ( GetActionButtonManager()->GetActionByIndex( i ) )
         {
@@ -4152,7 +4264,7 @@ MEMTRACK_PUSH_GROUP( "Nitro - Icon" );
     bool found = false;
     tUID nameUID = tEntity::MakeUID(mpActionEventLocator->GetObjName());
     unsigned int i;
-    for ( i = 0; i < ActionButtonManager::MAX_ACTIONS; ++i )
+    for ( i = 0; i < ActionButtonManager::GetMaxActions(); ++i )
     {
         if ( GetActionButtonManager()->GetActionByIndex( i ) )
         {
@@ -4755,6 +4867,9 @@ bool PurchaseCar::OnButtonPressed( Character* pCharacter )
         level = gameplayMgr->GetCurrentLevelIndex() - RenderEnums::L1;
         rAssert( ( level >= 0 ) && ( level <= 7 ) );
 
+#ifdef RAD_MOD_FILES
+        ApplyModCarShops();
+#endif
         if( s_carPurchaseConvNames[level].convName != 0 )
         {
             #ifdef RAD_ANDROID
@@ -4779,7 +4894,10 @@ bool PurchaseCar::OnButtonPressed( Character* pCharacter )
             Character* c1 = GetCharacterManager()->GetCharacterByName( data.charUID2 );
             rAssertMsg( c0 != NULL, "Character's name is incorrect" );
             rAssertMsg( c1 != NULL, "Character's name is incorrect" );
-            GetPresentationManager()->MakeCharactersFaceEachOther( c0, c1 );
+            if( c0 != NULL && c1 != NULL )      // Linux port: a mod's seller may not exist (crashed here)
+            {
+                GetPresentationManager()->MakeCharactersFaceEachOther( c0, c1 );
+            }
 
             CGuiScreenLetterBox::SuppressAcceptCancelButtons();
             CGuiScreenLetterBox::ForceOpen();
@@ -4901,7 +5019,14 @@ PurchaseSkin::PurchaseSkin( ActionEventLocator* pActionEventLocator ) :
 {
     rmt::Vector pos;
     pActionEventLocator->GetLocation( &pos );
+#ifdef RAD_MOD_FILES
+    // Mod Launcher CustomShopSupport: a <SkinShop Drawable="..."> for this shop replaces its icon
+    const SharShop* modShop = shar_ModShop( SHAR_SHOP_SKIN, GetGameplayManager()->GetCurrentLevelIndex() + 1,
+                                            ModShopLocatorMatch, pActionEventLocator );
+    mIcon.Init( modShop != NULL && modShop->drawable[ 0 ] != '\0' ? modShop->drawable : "shirtdollar", pos );
+#else
     mIcon.Init( "shirtdollar", pos );  //TODO: get the real icon in.
+#endif
 }
 
 //=============================================================================
@@ -4965,6 +5090,9 @@ bool PurchaseSkin::OnButtonPressed( Character* pCharacter )
         return false;
     }
 
+#ifdef RAD_MOD_FILES
+    shar_ModShopSetCurrent( SHAR_SHOP_SKIN, mpActionEventLocator );
+#endif
     // switch to pause context
     //
     GetGameFlow()->SetContext( CONTEXT_PAUSE );

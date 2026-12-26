@@ -27,10 +27,12 @@
 
 #ifdef RAD_ANDROID
 #include <android/log.h>
+#include <jni.h>
 #include <unistd.h>
 #include <vr/openxrmanager.h>
 #endif
 #if defined(SRR2_OPENXR_PLATFORM_WIN32)
+#include <windows.h>
 #include <vr/openxr_desktop_runtime.h>
 #include <main/win32crashhandler.h>
 #include <main/pcvrlog.h>
@@ -187,6 +189,33 @@ static void LogOutputFunction( void *userdata, int category, SDL_LogPriority pri
 // Returns:     win32 return.
 //
 //=============================================================================
+#ifdef RAD_MOD_FILES
+static bool restartAfterShutdown=false;
+bool RestartWithMods()
+{
+#if defined(RAD_ANDROID)
+    JNIEnv* env=static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if(!env) return false;
+    jobject activity=static_cast<jobject>(SDL_AndroidGetActivity());
+    if(!activity) return false;
+    jclass cls=env->GetObjectClass(activity);
+    jmethodID restart=env->GetMethodID(cls,"restartWithMods","()V");
+    if(restart) env->CallVoidMethod(activity,restart);
+    bool ok=restart && !env->ExceptionCheck();
+    if(env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+    return ok;
+#elif defined(SRR2_OPENXR_PLATFORM_WIN32)
+    restartAfterShutdown=true;
+    GetGame()->Stop();
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
+
 extern "C" int main( int argc, char *argv[] )
 {
 #ifdef RAD_ANDROID
@@ -379,6 +408,22 @@ extern "C" int main( int argc, char *argv[] )
     // Shutdown SDL subsystems
     //
     SDL_Quit();
+#if defined(RAD_MOD_FILES) && defined(SRR2_OPENXR_PLATFORM_WIN32)
+    if(restartAfterShutdown)
+    {
+        STARTUPINFOW startup={sizeof(STARTUPINFOW)};
+        PROCESS_INFORMATION child={};
+        wchar_t exe[32768],command[32768];
+        wcscpy_s(command,GetCommandLineW());
+        if(GetModuleFileNameW(nullptr,exe,32768) &&
+           CreateProcessW(exe,command,nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child))
+        {
+            CloseHandle(child.hThread);
+            CloseHandle(child.hProcess);
+        }
+        else MessageBoxW(nullptr,L"Mods saved. Please restart the game manually.",L"Mods",MB_OK);
+    }
+#endif
 
     //
     // Pass any error codes back to the operating system.

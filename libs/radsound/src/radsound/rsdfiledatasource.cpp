@@ -6,6 +6,9 @@
 #include "pch.hpp"
 #include <radsoundfile.hpp>
 #include "rsdfiledatasource.hpp"
+#include "oggdecoder.hpp"
+#include <shar_mods.h>
+#include <stdlib.h>
 
 RadSoundFilePerformanceCallback * gpFpc;
 
@@ -33,6 +36,8 @@ radSoundRsdFileDataSource::radSoundRsdFileDataSource( void )
 
 radSoundRsdFileDataSource::~radSoundRsdFileDataSource( void )
 {
+    radOggDecoderClose(m_pOgg);
+    free(m_pOggData);
 }
 
 IRadSoundHalDataSource::State radSoundRsdFileDataSource::GetState( void )
@@ -169,6 +174,18 @@ void radSoundRsdFileDataSource::GetFramesAsync
 	m_StateInfo.m_ReadingDataInfo.m_ReadSizeInFrames = sizeInFrames;
 	m_refIRadSoundHalDataSourceCallback = pIRshdsc;
 
+    if ( m_pOgg != NULL )
+    {
+        // Decode now; a stream shorter than its granule position said ends in silence
+        unsigned int got = radOggDecoderRead( m_pOgg, (short*) pFrameBuffer, sizeInFrames );
+        unsigned int frameBytes = radOggDecoderChannels( m_pOgg ) * 2;
+        memset( (char*) pFrameBuffer + got * frameBytes, 0, ( sizeInFrames - got ) * frameBytes );
+
+        // Called back once the file system next completes, so never re-entrantly (as for RADP above)
+        m_refIRadFile->AddCompletionCallback( this, NULL );
+        return;
+    }
+
 	// Figure out how many bytes we'll require
 	// (And verify that our conversion is happening correctly)
 
@@ -222,7 +239,10 @@ void radSoundRsdFileDataSource::OnFileOperationsComplete( void* pUserData )
 			_StateReadingHeader( );
 			break;
 		}
-		case StateInfo::IDLE:
+		case StateInfo::READING_OGG:
+            _StateReadingOgg();
+            break;
+        case StateInfo::IDLE:
 		{
 			_StateIdle( );
 			break;
@@ -245,7 +265,10 @@ void radSoundRsdFileDataSource::_StateOpeningFile( void )
 	if( m_refIRadFile->IsOpen( ) == true )
 	{
         m_refIRadFile->SetBufferedRead( IRadFile::BufferedReadOn );
-        if ( m_refIRadSoundHalAudioFormat == NULL )
+        // A format supplied by the music or clip bank describes the original
+        // RSD, not necessarily the replacement returned by the mod loader.
+        if ( m_refIRadSoundHalAudioFormat == NULL ||
+             shar_ModHackRequired("OggVorbisSupport") || shar_ModHackRequired("FLACSupport") )
         {
             rDebugPrintf(
                 "radSoundRsdFileDataSource: WARNING reading header for: [%s], extra seek incurred\n",
@@ -318,6 +341,35 @@ void radSoundRsdFileDataSource::_StateOpeningFile( void )
 void radSoundRsdFileDataSource::_StateReadingHeader( void )
 {
 	rAssert(  m_refIRadFile->IsOpen( ) );  // If the file isn't open, we shouldn't be here
+
+    if ( radOggIsOgg( m_StateInfo.m_ReadingHeaderInfo.m_pRadSoundHalFileHeader ) ||
+         radOggIsFlac( m_StateInfo.m_ReadingHeaderInfo.m_pRadSoundHalFileHeader ) )
+    {
+        // An Ogg or FLAC file under an .rsd name: read all of it, then decode as it plays
+        ::radMemoryFreeAligned( RADMEMORY_ALLOC_TEMP, m_StateInfo.m_ReadingHeaderInfo.m_pRadSoundHalFileHeader );
+        m_OggInitialPos = m_StateInfo.m_ReadingHeaderInfo.m_InitialPlaybackPos;
+        m_OggInitialPosUnits = m_StateInfo.m_ReadingHeaderInfo.m_InitalPlaybackPosUnits;
+        unsigned int size = m_refIRadFile->GetSize( );
+        m_pOggData = (unsigned char*) malloc( size > 0 ? size : 1 );
+        if (!m_pOggData)
+        {
+            m_StateInfo.m_State = StateInfo::FILE_ERROR;
+            return;
+        }
+        m_StateInfo.m_State = StateInfo::READING_OGG;
+        m_refIRadFile->SetPositionAsync( 0 );
+        m_refIRadFile->ReadAsync( m_pOggData, size );
+        m_refIRadFile->AddCompletionCallback( this, NULL );
+        return;
+    }
+
+    if (m_refIRadSoundHalAudioFormat != NULL)
+    {
+        ::radMemoryFreeAligned(RADMEMORY_ALLOC_TEMP, m_StateInfo.m_ReadingHeaderInfo.m_pRadSoundHalFileHeader);
+        m_StateInfo.m_ReadingHeaderInfo.m_pRadSoundHalFileHeader = NULL;
+        InitFile();
+        return;
+    }
 
 	// Get the data under control for strange platforms
 
@@ -409,3 +461,42 @@ IRadSoundRsdFileDataSource * radSoundRsdFileDataSourceCreate( radMemoryAllocator
 {
 	return new ( "radSoundRsdFileDataSource", allocator ) radSoundRsdFileDataSource( );
 }
+
+#ifdef RAD_MOD_FILES
+void radSoundRsdFileDataSource::_StateReadingOgg( void )
+{
+    const char* name = m_refIRadFile->GetFilename( );
+    m_pOgg = radOggDecoderOpen( m_pOggData, m_refIRadFile->GetSize( ), name );
+    m_pOggData = NULL;                                  // the decoder owns it now
+    if ( m_pOgg == NULL )
+    {
+        m_StateInfo.m_State = StateInfo::FILE_ERROR;
+        m_FramesLeftInFile = 0;
+        m_refIRadFile = NULL;
+        return;
+    }
+
+    unsigned int channels = radOggDecoderChannels( m_pOgg );
+    m_refIRadSoundHalAudioFormat = ::radSoundHalAudioFormatCreate( GetThisAllocator( ) );
+    m_refIRadSoundHalAudioFormat->Initialize( IRadSoundHalAudioFormat::PCM, NULL,
+        radOggDecoderRate( m_pOgg ), channels, 16 );
+
+    unsigned int total = radOggDecoderTotalFrames( m_pOgg );
+    unsigned int start = m_refIRadSoundHalAudioFormat->ConvertSizeType(
+        IRadSoundHalAudioFormat::Frames, m_OggInitialPos, m_OggInitialPosUnits );
+    if ( start > total )
+    {
+        start = total;
+    }
+    radOggDecoderRead( m_pOgg, NULL, start );
+    m_FramesLeftInFile = total - start;
+    if ( getenv( "SHAR_RSD_LOG" ) != NULL )
+    {
+        fprintf( stderr, "rsd: %s decoded: rate %u ch %u frames %u from %u\n", name, radOggDecoderRate( m_pOgg ),
+            channels, total, start );
+    }
+
+    m_StateInfo.m_State = StateInfo::IDLE;
+    ::radSoundHalSystemGet( )->Service( );
+}
+#endif

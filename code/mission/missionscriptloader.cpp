@@ -38,6 +38,20 @@
 #include <mission/mission.h>
 #include <mission/missionmanager.h>
 #include <mission/missionscriptloader.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>
+#include <mission/objectives/modobjectives.h>
+#include <mission/conditions/modconditions.h>
+#include <shar_mods.h>
+#include <mission/rewards/modrewardquests.h>
+
+// Linux port: mods' NoMissionStartCameras hack: the scripts' mission start cameras are ignored
+static bool NoMissionStartCameras()
+{
+    static const bool s_noCameras = shar_ModHackRequired( "NoMissionStartCameras" ) != 0;
+    return s_noCameras;
+}
+#endif
 #include <mission/missionstage.h>
 #include <mission/nodamagebonusobjective.h>
 #include <mission/nocopbonusobjective.h>
@@ -618,6 +632,9 @@ void MissionScriptLoader::Register()
     console->AddFunction( "SetCoinDrawable", SetCoinDrawable, "", 1, 1 ); //Name the drawable for the coins
     console->AddFunction( "SetParticleTexture", SetParticleTexture, "", 2, 2 ); //Name of texture used for particle
 
+#ifdef RAD_MOD_FILES
+    ModScript::Register( console );     // Linux port: mods' commands (Mod Launcher AdditionalScriptFunctionality)
+#endif
 }
 //=============================================================================
 // MissionScriptLoader::LoadScript
@@ -1549,6 +1566,10 @@ MEMTRACK_PUSH_GROUP( "Mission - Objectives" );
 
     spInstance->mObjType = MissionObjective::OBJ_INVALID;
 
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' objective types (Mod Launcher AdditionalScriptFunctionality); they run as type "dummy"
+    MissionObjective* modObjective = ModCreateObjective( argc, argv );
+#endif
     bool found = false;
     for( unsigned int i = 0; i < MissionObjective::NUM_OBJECTIVES; i++ )
     {
@@ -1559,6 +1580,13 @@ MEMTRACK_PUSH_GROUP( "Mission - Objectives" );
             break;
         }
     }
+#ifdef RAD_MOD_FILES
+    if( !found && modObjective == NULL )
+    {
+        rReleasePrintf( "Mission script: unknown objective type %s (it never completes)\n", argv[ 1 ] );
+    }
+    found = found || modObjective != NULL;
+#endif
 
     rTuneAssertMsg( found, "This is not a valid Objective type" );
 
@@ -1723,6 +1751,13 @@ MEMTRACK_PUSH_GROUP( "Mission - Objectives" );
         }
     default:
         {
+#ifdef RAD_MOD_FILES
+            if( modObjective != NULL )
+            {
+                spInstance->mpObjective = modObjective;
+                break;
+            }
+#endif
             MissionObjective* objective = new MissionObjective();
             spInstance->mpObjective = objective;
             break;
@@ -2847,6 +2882,16 @@ MEMTRACK_PUSH_GROUP( "Mission - Conditions" );
         }
     }
 
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' condition types (Mod Launcher AdditionalScriptFunctionality), and the original's
+    // "hitandruncought", which never had a class
+    spInstance->mpCondition = ModCreateCondition( argc, argv );
+    if( spInstance->mpCondition != NULL )
+    {
+        spInstance->mCondType = spInstance->mpCondition->GetType();
+    }
+    else
+#endif
     rTuneAssertMsg( spInstance->mCondType != MissionCondition::COND_INVALID, "This is not a valid Condition type\n" );
 
     switch( spInstance->mCondType )
@@ -2938,11 +2983,27 @@ MEMTRACK_PUSH_GROUP( "Mission - Conditions" );
         }
     default:
         {
+#ifdef RAD_MOD_FILES
+            if( spInstance->mpCondition != NULL )
+            {
+                break;      // a mod's type
+            }
+#endif
             rTuneAssertMsg( false, "Unknown Condition type\n" );
             break;
         }
     }
 
+#ifdef RAD_MOD_FILES
+    if( spInstance->mpCondition == NULL )
+    {
+        // the stage would call it every frame (the original crashed on unknown types)
+        rReleasePrintf( "Mission script: unknown condition type %s, ignored\n", argv[ 1 ] );
+        MEMTRACK_POP_GROUP( "Mission - Conditions" );
+        HeapMgr()->PopHeap( spInstance->mMissionHeap );
+        return;
+    }
+#endif
 
     rAssert( spInstance->mpCondition != NULL );
     
@@ -3249,6 +3310,12 @@ void MissionScriptLoader::SetPresentationBitmap( int argc, const char** argv )
 void MissionScriptLoader::SetAnimatedCameraMulticontrollerName( int argc, const char** argv )
 {
     rAssert( argc > 1 );
+#ifdef RAD_MOD_FILES
+    if( NoMissionStartCameras() )
+    {
+        return;
+    }
+#endif
     AnimatedCam::SetMulticontroller( argv[ 1 ] );
 }
 
@@ -3265,6 +3332,12 @@ void MissionScriptLoader::SetAnimatedCameraMulticontrollerName( int argc, const 
 void MissionScriptLoader::SetAnimatedCameraName( int argc, const char** argv )
 {
     rAssert( argc > 1 );
+#ifdef RAD_MOD_FILES
+    if( NoMissionStartCameras() )
+    {
+        return;
+    }
+#endif
     AnimatedCam::ClearCamera();
     AnimatedCam::SetCamera( argv[ 1 ] );
 }
@@ -3282,6 +3355,12 @@ void MissionScriptLoader::SetAnimatedCameraName( int argc, const char** argv )
 void MissionScriptLoader::SetMissionStartMulticontrollerName( int argc, const char** argv )
 {
     rAssert( argc > 1 );
+#ifdef RAD_MOD_FILES
+    if( NoMissionStartCameras() )
+    {
+        return;
+    }
+#endif
     AnimatedCam::SetMissionStartMulticontroller( argv[ 1 ] );
 }
 
@@ -3298,6 +3377,12 @@ void MissionScriptLoader::SetMissionStartMulticontrollerName( int argc, const ch
 void MissionScriptLoader::SetMissionStartCameraName ( int argc, const char** argv )
 {
     rAssert( argc > 1 );
+#ifdef RAD_MOD_FILES
+    if( NoMissionStartCameras() )
+    {
+        return;
+    }
+#endif
     AnimatedCam::SetMissionStartCamera( argv[ 1 ] );
 }
 
@@ -3806,6 +3891,11 @@ void MissionScriptLoader::SetStageTime( int argc, const char** argv )
 {
     rTuneAssertMsg( spInstance->mpStage != NULL, "No stage active\n" );
     int factor = GetCheatInputSystem()->IsCheatEnabled(CHEAT_ID_EXTRA_TIME) ? 5 : 1;
+#ifdef RAD_MOD_FILES
+    // SetStageEnabledCheats( "x5StageTime" ) (mods), if it comes first in the stage
+    ModStage* mod = spInstance->mpStage->GetModStage();
+    if( mod != NULL && ( mod->cheats & ( 1u << CHEAT_ID_EXTRA_TIME ) ) ) factor = 5;
+#endif
     spInstance->mpStage->SetStageTime( MissionStage::STAGETIME_SET, atoi( argv[ 1 ] ) * factor);
 }
 
@@ -3823,6 +3913,11 @@ void MissionScriptLoader::AddStageTime( int argc, const char** argv )
 {
     rTuneAssertMsg( spInstance->mpStage != NULL, "No stage active\n" );
     int factor = GetCheatInputSystem()->IsCheatEnabled(CHEAT_ID_EXTRA_TIME) ? 5 : 1;
+#ifdef RAD_MOD_FILES
+    // SetStageEnabledCheats( "x5StageTime" ) (mods), if it comes first in the stage
+    ModStage* mod = spInstance->mpStage->GetModStage();
+    if( mod != NULL && ( mod->cheats & ( 1u << CHEAT_ID_EXTRA_TIME ) ) ) factor = 5;
+#endif
     spInstance->mpStage->SetStageTime( MissionStage::STAGETIME_ADD, atoi( argv[ 1 ] ) * factor);
 }
 
@@ -4872,7 +4967,7 @@ void MissionScriptLoader::UsePedGroup( int argc, const char** argv )
     rTuneAssert(argc == 2);
     int groupId = atoi(argv[1]);
 
-    rTuneAssertMsg( 0 <= groupId && groupId < PedestrianManager::MAX_MODEL_GROUPS, 
+    rTuneAssertMsg( 0 <= groupId && groupId < PedestrianManager::GetMaxModelGroups(),
         "Invalid groupId" );
 
     spInstance->mpMission->SetInitPedGroup( groupId );
@@ -4948,10 +5043,41 @@ void MissionScriptLoader::BindReward (int argc, const char** argv)
         {
             qtype = Reward::eDefaultSkin;
         }
+#ifdef RAD_MOD_FILES
+        else if( ModRewardQuests::Active() && ModRewardQuests::QuestType( argv[ 4 ] ) != Reward::eBlank )
+        {
+            qtype = ModRewardQuests::QuestType( argv[ 4 ] );
+        }
+#endif
         else
         {
             printf("ERROR: Unknown Quest type %s !\n",argv[4]);
         }
+
+#ifdef RAD_MOD_FILES
+        // Mod Launcher CustomRewardQuestSupport: every binding kept, with its extra argument (card / race /
+        // mission number, time, coins, count, car or doorbell name); skins for any quest but defaultcar
+        if( !isMerchandise && ModRewardQuests::Active() )
+        {
+            if( qtype == Reward::eGoldCards )
+            {
+                qtype = Reward::eCards;     // the game stored goldcards in the cards slot
+            }
+            if( qtype == Reward::eBlank || ( qtype == Reward::eDefaultCar && rtype != Reward::ALT_PLAYERCAR ) )
+            {
+                rReleasePrintf( "mods: CustomRewardQuestSupport: BindReward %s %s %s ignored\n", name, argv[ 3 ],
+                                argv[ 4 ] );
+                return;
+            }
+            if( level < 0 || level >= RenderEnums::numLevels )
+            {
+                rReleasePrintf( "mods: CustomRewardQuestSupport: BindReward %s: no level %d\n", name, level + 1 );
+                return;
+            }
+            GetRewardsManager()->BindModReward( name, filename, rtype, qtype, level, argc > 6 ? argv[ 6 ] : "" );
+            return;
+        }
+#endif
         
         if( isMerchandise )
         {

@@ -4,6 +4,7 @@
 #include <cstdint>
 namespace SharOpenXR {
 struct VulkanMaterialState {
+    float refractIndex, refractBlend, refractTint[3];
     enum { MaxSkinMatrices=25 };
     enum ShaderClass : uint32_t { ShaderSimple,ShaderLayered,ShaderLightMap,
         ShaderLayeredLightMap,ShaderEnvironment,ShaderShadow,ShaderOther };

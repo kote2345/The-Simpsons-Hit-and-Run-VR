@@ -124,6 +124,7 @@ class radMoviePlayer
         unsigned int m_PresentationDuration;
 
         AVFormatContext* m_pFormatCtx;
+        unsigned char* m_TilePixels = nullptr;
         AVCodecContext * m_pVideoCtx;
         AVCodecContext * m_pAudioCtx;
         SwsContext * m_pSwsCtx;

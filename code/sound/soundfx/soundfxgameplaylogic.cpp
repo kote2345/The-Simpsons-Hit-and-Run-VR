@@ -37,6 +37,10 @@
 #include <worldsim/vehiclecentral.h>
 #include <worldsim/avatarmanager.h>
 #include <mission/gameplaymanager.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>    // Linux port: mods (AdditionalScriptFunctionality)
+#include <shar_modaudio.h>         // Linux port: mods (CustomAudioSupport)
+#endif
 
 //******************************************************************************
 //
@@ -359,15 +363,25 @@ void SoundFXGameplayLogic::HandleEvent( EventEnum id, void* pEventData )
             // Pick the correct bird effect for the level
             //
             level = GetGameplayManager()->GetCurrentLevelIndex();
-            if( ( level == RenderEnums::L2 )
-                || ( level == RenderEnums::L5 ) )
             {
-                playSFXSound( "pigeon_takeoff", false );
-            }
-            else if( ( level == RenderEnums::L3 )
-                     || ( level == RenderEnums::L6 ) )
-            {
-                playSFXSound( "gull_takeoff", false );
+                // Linux port: Mod Launcher CustomAudioSupport BirdSound per level and mission
+                const char* birdSound = NULL;
+                if( ( level == RenderEnums::L2 )
+                    || ( level == RenderEnums::L5 ) )
+                {
+                    birdSound = "pigeon_takeoff";
+                }
+                else if( ( level == RenderEnums::L3 )
+                         || ( level == RenderEnums::L6 ) )
+                {
+                    birdSound = "gull_takeoff";
+                }
+                birdSound = shar_ModAudioBirdSound( level - RenderEnums::L1,
+                    GetGameplayManager()->GetCurrentMissionIndex(), birdSound );
+                if( birdSound != NULL )
+                {
+                    playSFXSound( birdSound, false );
+                }
             }
             break;
 
@@ -1036,6 +1050,19 @@ void SoundFXGameplayLogic::handleCollection()
         default:
             break;
     }
+
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's SetCollectibleSoundEffect ("" = none)
+    const char* modSound = ModScript::CollectibleSound();
+    if( modSound != NULL )
+    {
+        if( modSound[0] != '\0' )
+        {
+            playSFXSound( modSound, true );
+        }
+        return;
+    }
+#endif
 
     rAssertMsg( ( soundName != NULL ), "Collection without sound effect, tell Esan\n" );
 

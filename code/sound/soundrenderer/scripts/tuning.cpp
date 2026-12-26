@@ -12,7 +12,9 @@ void daSoundRenderingManager::RunTuningSoundScripts( void )
 {
     SetCurrentNameSpace( GetTuningNamespace() );
     GetSoundManager()->GetSoundLoader()->SetCurrentCluster( SC_NEVER_LOADED );
+    if(!RunModSoundScript("car_tune",true)) {
     #include "car_tune.inl"
+    }
     #include "positionalsettings.inl"
     #include "global.inl"
 }

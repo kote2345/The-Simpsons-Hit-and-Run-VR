@@ -45,6 +45,9 @@
 #if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
 #include <vr/openxrmanager.h>
 #endif
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 
 /* Watcher stuff */
 #ifndef RAD_RELEASE
@@ -1120,7 +1123,25 @@ void CoinManager::HUDRender( bool counterIconOnly )
             }
             --mHUDSparkle;
             p3d::pddi->PushMultMatrix( PDDI_MATRIX_MODELVIEW, &transform );
+#ifdef RAD_MOD_FILES
+            // Linux port: mods' BugFixes HUDCoinDepth: the spinning coin depth-tested against itself (drawn after
+            // the world: its depth is cleared first), not with its faces in submission order
+            static const bool s_coinDepth = shar_ModBugFix( "Visual", "HUDCoinDepth", 1 ) != 0;
+            if( s_coinDepth )
+            {
+                p3d::pddi->Clear( PDDI_BUFFER_DEPTH );
+                p3d::pddi->SetZWrite( true );
+                p3d::pddi->SetZCompare( PDDI_COMPARE_LESSEQUAL );
+            }
+#endif
             m_pCoinDrawable->Display();
+#ifdef RAD_MOD_FILES
+            if( s_coinDepth )
+            {
+                p3d::pddi->SetZWrite( false );
+                p3d::pddi->SetZCompare( PDDI_COMPARE_ALWAYS );
+            }
+#endif
             p3d::pddi->PopMatrix( PDDI_MATRIX_MODELVIEW );
         }
 	    p3d::stack->LoadIdentity();

@@ -89,6 +89,7 @@ endif()
 #endif()
 
 add_library(radcore STATIC ${RADCORE_SOURCES})
+target_link_libraries(radcore shar_mods)
 target_include_directories(radcore
 	PUBLIC "inc/"
 	PRIVATE "src/pch/" # TODO

@@ -36,6 +36,7 @@ const unsigned int MAX_NUM_ICONS_PER_TYPE = 32;
 struct HudMapCam;
 class ISuperCamTarget;
 class tPointCamera;
+class tDrawable;
 class RoadSegment;
 
 namespace Scrooby
@@ -117,6 +118,9 @@ class CHudMap
 public:
     CHudMap( Scrooby::Page* pPage, int playerID, const char* p3dFile = NULL );
     virtual ~CHudMap();
+
+    // Linux port: another drawable for the map (Mod Launcher CustomTriggerActions ChangeHUDMapDrawable)
+    void ModSetMapDrawable( tDrawable* drawable );
 
     // Camera Target must be set before doing anything else!
     //

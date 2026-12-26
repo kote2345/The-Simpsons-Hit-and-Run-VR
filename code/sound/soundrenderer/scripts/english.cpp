@@ -3896,11 +3896,14 @@ void daSoundRenderingManager::RunEnglishSoundScripts( void )
 {
     SetCurrentNameSpace( GetSoundNamespace() );
     GetSoundManager()->GetSoundLoader()->SetCurrentCluster( SC_INGAME );
+    if(!RunModSoundScript("interactive_props")) {
     #include "interactive_props.inl"
+    }
     GetSoundManager()->GetSoundLoader()->SetCurrentCluster( SC_NEVER_LOADED );
 #if 0
     #include "dialog.inl"
 #else
+    if(!RunModSoundScript("dialog"))
     for (auto res : dialog)
         Create<daSoundResourceData>(res.name).AddFilename(res.path, 1.0f).SetStreaming(true);
 #endif

@@ -198,9 +198,13 @@ private:
 
 
     static const int MAX_STAGES = 25;
+    // Linux port: room for MAX_STAGE_SLOTS; GetMaxStages() of them are used: MAX_STAGES, or more for mods
+    // (CustomLimits.ini [Missions] StageLimit). The original wrote past the array from the 26th stage on.
+    static const int MAX_STAGE_SLOTS = 128;
+    static int GetMaxStages();
 
     int mNumMissionStages;
-    MissionStage* mMissionStages[ MAX_STAGES ];
+    MissionStage* mMissionStages[ MAX_STAGE_SLOTS ];
     int mCurrentStage;
     int mResetMission;
 
@@ -279,6 +283,31 @@ private:
 
     int mNumValidFailureHints;
 
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' checkpoints (AdditionalScriptFunctionality, code/mission/modscript.cpp): the number of the
+    // last checkpoint reached (counted from 0 in stage order), -1 for none; kept across retries
+    friend class ModScriptCommands;
+    int mModCheckpoint;
+    // SetPedsEnabled / SetParkedCarsEnabled: 1 / 0, -1 = unset (off only with street race props); and whether
+    // they turned anything off that the street race props' unload would not turn on again
+    int mModPedsEnabled;
+    int mModParkedCarsEnabled;
+    bool mModSpawnsDisabled;
+    // UseTrafficGroup (selecting or restarting the mission) and a retry's SetCheckpointTrafficGroup; -1 = unset
+    int mModTrafficGroup;
+    int mModRestartTrafficGroup;
+    // Add/SetStageDynaLoadData: the zone load sent last (kept until the next, like mDynaloadLoc)
+    ZoneEventLocator* mModStageDynaLoad;
+    // SetHUDMapDrawable: put on the HUD map once the mission starts ("" = unset); pending until a stage starts with a HUD
+    char mModHudMap[ 64 ];
+    bool mModHudMapPending;
+    void ModStreetRacePropLoad();
+    // Linux port: mods' CustomBonusMissionSupport [L<n><mission>]: whether loading the mission resets the player
+    // (ResetPlayer) and whether ResetPlayer puts them in the car (ForcePlayerInCar); both street races by default
+public:
+    bool ModResetPlayerOnLoad();
+    bool ModForcePlayerInCar();
+#endif
 };
 
 //=============================================================================
@@ -308,7 +337,13 @@ inline void Mission::SetName( const char* name )
 //=============================================================================
 inline void Mission::SetStage( int index, MissionStage* stage )
 { 
-    rTuneAssertMsg( index < MAX_STAGES, "Too many stages, get Cary to increase the max!\n" );
+    rTuneAssertMsg( index < GetMaxStages(), "Too many stages, get Cary to increase the max!\n" );
+    if( index >= GetMaxStages() )
+    {
+        // Linux port: the stage is left out (its objects stay in the mission heap)
+        mNumMissionStages = GetMaxStages();
+        return;
+    }
     mMissionStages[ index ] = stage; 
 }
 

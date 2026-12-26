@@ -554,7 +554,7 @@ static bool CreateSwapchains()
 #endif
         ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT
 #if defined(SRR2_VR_RENDERER_VULKAN)
-                      |XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT|
+                      |XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT|
                        XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT
 #endif
                       ;

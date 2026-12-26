@@ -62,6 +62,21 @@ private:
 //===========================================================================
 // Interface Definitions
 //===========================================================================
+#ifdef RAD_MOD_FILES
+// Linux port: Mod Launcher 3DPhoneBoothPreviewSupport (a mod provides 3DPhoneBoothPreviewSupport.ini): the phone
+// booth shows 3D cars (art\frontend\dynaload\cars\<car>.p3d) in its page's PreviewWindow, on the BackgroundPath
+// scene, instead of the 2D images
+struct PhoneBooth3DConfig
+{
+    bool enabled;
+    char backgroundPath[ 128 ];
+    float radius;
+    bool darkenLockedCars;
+    bool fullScreen;        // the 3D scene over the whole page (default) instead of the page's preview boxes
+};
+const PhoneBooth3DConfig& GetPhoneBooth3DConfig();
+#endif
+
 class IGuiScreenRewards : public CGuiScreen,
                           public LoadingManager::ProcessRequestsCallback
 {
@@ -92,6 +107,17 @@ protected:
                              int numPreviewObjects,
                              Reward* pReward,
                              bool isSorted = false );
+#ifdef RAD_MOD_FILES
+    int PreviewLimit( const PreviewObject* previewObjects ) const;   // Linux port: IncreasedRewardLimits
+#endif
+
+#ifdef RAD_MOD_FILES
+    int ApplyModShop( PreviewObject* previewObjects,
+                      int numPreviewObjects,
+                      int maxPreviewObjects,
+                      int shopKind,
+                      const char* skipName );
+#endif
 
     virtual void OnUpdate( unsigned int elapsedTime );
 
@@ -105,8 +131,15 @@ protected:
     void SetVehicleStatsVisible( bool isVisible );
     void UpdateVehicleStats();
 
+#ifdef RAD_MOD_FILES
+    // room for mods' rewards: the limits are PreviewLimit (64 cars, 16 skins; IncreasedRewardLimits CarLimit /
+    // SkinLimit, 64 by default)
+    static const int MAX_NUM_PREVIEW_VEHICLES = 256;
+    static const int MAX_NUM_PREVIEW_CLOTHING = 256;
+#else
     static const int MAX_NUM_PREVIEW_VEHICLES = 64;
     static const int MAX_NUM_PREVIEW_CLOTHING = 4;
+#endif
 
     CGuiMenu* m_pRewardsMenu;
 
@@ -148,6 +181,13 @@ protected:
     Scrooby::Group* m_lockedOverlay;
     Scrooby::Text* m_lockedLevel;
     Scrooby::Text* m_rewardPrice;
+#ifdef RAD_MOD_FILES
+    // Mod Launcher CustomRewardQuestSupport: a locked quest reward's "complete quest" text (phone booth: the mod's
+    // Locked/CompleteQuest; skin shop: Price) and "to unlock" (ToPurchase string m_toUnlockIndex, -1: none)
+    Scrooby::Text* m_completeQuest;
+    Scrooby::Text* m_toPurchase;
+    int m_toUnlockIndex;
+#endif
 
     Scrooby::Group* m_statsOverlay;
     Scrooby::Group* m_statsOverlayButton;

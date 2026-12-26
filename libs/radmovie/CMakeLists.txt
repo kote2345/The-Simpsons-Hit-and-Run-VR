@@ -86,6 +86,7 @@ else()  # Si no estamos usando Bink, usamos FFmpeg para el manejo de video
     # Aquí configuramos los archivos para usar FFmpeg en lugar de Bink
     set(RADMOVIE_SOURCES
         "src/common/ffmpegmovieplayer.cpp"
+        "src/common/modvideo.cpp"
         "src/common/binkrenderstrategy.cpp"
         "src/pch/pch.cpp"
     )

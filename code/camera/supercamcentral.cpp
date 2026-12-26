@@ -69,6 +69,10 @@
 #include <main/game.h>
 
 #include <cheats/cheatinputsystem.h>
+#ifdef RAD_MOD_FILES
+#include <shar_modcars.h>
+#include <shar_mods.h>
+#endif
 
 #if defined(RAD_ANDROID)
 #include <input/touch/touchcameracontroller.h>
@@ -1391,7 +1395,14 @@ void SuperCamCentral::SelectSuperCam( unsigned int which, int flags, unsigned in
             Vehicle* target = dynamic_cast<Vehicle*>( mTarget );
             rAssert( target );
 
-            if ( target->mVehicleID == VehicleEnum::DUNE_V )
+            bool noBumperCam = target->mVehicleID == VehicleEnum::DUNE_V;
+#ifdef RAD_MOD_FILES
+            if( target->mModCar != NULL && target->mModCar->noBumperCam >= 0 )
+            {
+                noBumperCam = target->mModCar->noBumperCam == 1; // CustomCarSupport NoBumperCam
+            }
+#endif
+            if ( noBumperCam )
             {
                 SelectSuperCam( SuperCam::NEAR_FOLLOW_CAM, flags, timems );
                 return;
@@ -1859,6 +1870,15 @@ bool SuperCamCentral::AllowCameraToggle()
     //In these modes do not allow the camera to be toggled.
     SuperCam::Type type = mActiveSuperCam->GetType();
     
+#ifdef RAD_MOD_FILES
+    // Linux port: mods' BugFixes FixRelativeAnimatedCamCameraChange: the phone booth's camera pan cancelled by the
+    // change-camera button (leaving the mouse camera on until the game next sets one)
+    static const bool s_fixRelativeAnimated = shar_ModBugFix( "Camera", "FixRelativeAnimatedCamCameraChange", 1 ) != 0;
+    if( s_fixRelativeAnimated && type == SuperCam::RELATIVE_ANIMATED_CAM )
+    {
+        return false;
+    }
+#endif
     return !( type == SuperCam::RAIL_CAM || type == SuperCam::STATIC_CAM || type == SuperCam::ANIMATED_CAM );
 }
 

@@ -70,6 +70,9 @@
 #include <presentation/gui/guisystem.h>
 #include <presentation/gui/ingame/guimanageringame.h>
 #include <presentation/gui/ingame/guiscreeniriswipe.h>
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 
 
 namespace CharacterAi
@@ -283,6 +286,16 @@ void InCar::Enter( void )
     rmt::Vector seat = GetInCarSeat(mpCharacter,
                                    mpCharacter->GetTargetVehicle(),
                                    mIsDriver);
+#ifdef RAD_MOD_FILES
+    if( mpCharacter->HasModSeat() )
+    {
+        // Linux port: a mod's passenger (AdditionalScriptFunctionality) sits on a joint of the car
+        mIsDriver = false;
+        seat = mpCharacter->GetModSeatPosition();
+        mpCharacter->SetDesiredDir( mpCharacter->GetModSeatFacing() );
+        mpCharacter->SetFacingDir( mpCharacter->GetModSeatFacing() );
+    }
+#endif
 
     bool busy = mpCharacter->GetActionController()->IsBusy();
 
@@ -303,6 +316,24 @@ void InCar::Enter( void )
 
     mpCharacter->SetInCar( true );
 
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's passenger can be visible in a car that hides its characters, and have its own scale
+    if( mpCharacter->HasModSeat() )
+    {
+        const Character::ModSeatSettings& mod = mpCharacter->GetModSeatSettings();
+        mpCharacter->ModSeatLastVelocityY() = mpCharacter->GetTargetVehicle()->mVelocityCM.y;
+        if( !mpCharacter->GetTargetVehicle()->mVisibleCharacters && !mod.visible )
+        {
+            mpCharacter->RemoveFromWorldScene();
+        }
+        else
+        {
+            mpCharacter->SetScale( mod.scale > 0.0f ? mod.scale : mpCharacter->GetTargetVehicle()->mCharacterScale );
+        }
+        mpCharacter->RemoveFromPhysics();
+        return;
+    }
+#endif
     if(!mpCharacter->GetTargetVehicle()->mVisibleCharacters &&
        !KeepLocalPlayerVisibleInOriginal(mpCharacter) &&
        !KeepCharacterVisibleInVr(mpCharacter))
@@ -363,6 +394,12 @@ void InCar::SequenceAction( void )
 
     rmt::Vector localPos = mpCharacter->GetPuppet()->GetPosition();
     rmt::Vector seatPos = GetInCarSeat(mpCharacter, pVehicle, mIsDriver);
+#ifdef RAD_MOD_FILES
+    if( mpCharacter->HasModSeat() )
+    {
+        seatPos = mpCharacter->GetModSeatPosition();
+    }
+#endif
     seatPos.y = localPos.y;
     mpCharacter->GetPuppet()->SetPosition(seatPos);
 
@@ -372,10 +409,60 @@ void InCar::SequenceAction( void )
     }
 }
 
+#ifdef RAD_MOD_FILES
+// Linux port: a mod's passenger bounces with the car's vertical acceleration, as Vehicle::BounceCharacters moves
+// the player and the driver in the player's car
+void InCar::BobModPassenger( Vehicle* pVehicle, float timeins )
+{
+    if( timeins <= 0.0f )
+    {
+        return;
+    }
+    float velocityY = pVehicle->mVelocityCM.y;
+    float accel = ( velocityY - mpCharacter->ModSeatLastVelocityY() ) / timeins;
+    mpCharacter->ModSeatLastVelocityY() = velocityY;
+
+    float rest = mpCharacter->GetModSeatPosition().y;
+    rmt::Vector position = mpCharacter->GetPuppet()->GetPosition();
+    float maxChange = pVehicle->mMaxBounceDisplacementPerSecond * timeins;
+    if( rmt::Fabs( accel ) > pVehicle->mBounceAccelThreshold )
+    {
+        position.y += rmt::Clamp( accel * -0.003f, -maxChange, maxChange );
+    }
+    else
+    {
+        float back = rest - position.y;     // half speed back to rest
+        position.y += rmt::Clamp( back, -0.5f * maxChange, 0.5f * maxChange );
+    }
+    position.y = rmt::Clamp( position.y, rest - pVehicle->mBounceLimit, rest + pVehicle->mBounceLimit );
+    mpCharacter->GetPuppet()->SetPosition( position );
+}
+#endif
+
 void InCar::Update( float timeins )
 {
     Vehicle* pVehicle = mpCharacter->GetTargetVehicle( );
 
+#ifdef RAD_MOD_FILES
+    // Linux port: a mod's SetStageVehicleNoDestroyedJumpOut: the driver goes down with the car
+    if( pVehicle != NULL && pVehicle->mVehicleDestroyed && pVehicle->mModNoDestroyedJumpOut &&
+        pVehicle->GetDriver() == mpCharacter )
+    {
+        return;
+    }
+    if( pVehicle != NULL && mpCharacter->HasModSeat() )
+    {
+        // a mod's passenger: jumps out of a destroyed car only when told to (else it goes with the car)
+        if( pVehicle->mVehicleDestroyed && !mpCharacter->GetModSeatSettings().jumpOut )
+        {
+            return;
+        }
+        if( !pVehicle->mVehicleDestroyed && mpCharacter->GetModSeatSettings().bobbing )
+        {
+            BobModPassenger( pVehicle, timeins );
+        }
+    }
+#endif
     if((!pVehicle) ||
        ((pVehicle->mVehicleDestroyed) && 
        (GetGameFlow()->GetCurrentContext() != CONTEXT_DEMO) &&
@@ -527,6 +614,15 @@ void InCar::Update( float timeins )
         {
             bool duh;
             float steer = v->GetSteering(duh);
+#ifdef RAD_MOD_FILES
+            // Linux port: mods' BugFixes FixSteeringAnimations: keyboard / d-pad steering too (GetSteering is only the
+            // stick, so on PC the steer and sway animations never started)
+            static const bool s_fixSteering = shar_ModBugFix( "Visual", "FixSteeringAnimations", 1 ) != 0;
+            if( s_fixSteering )
+            {
+                steer = v->GetEffectiveSteering();
+            }
+#endif
 
             Action* action = NULL;
 
@@ -560,7 +656,12 @@ void InCar::Update( float timeins )
             }
             else // passenger
             {
+#ifdef RAD_MOD_FILES
+                bool sway = !mpCharacter->HasModSeat() || mpCharacter->GetModSeatSettings().bobbing;
+                if(sway && (rmt::Abs(steer) > 0.5) && (speed > 50.0f))
+#else
                 if((rmt::Abs(steer) > 0.5) && (speed > 50.0f)) 
+#endif
                 {
                     action = new SteerAction(mpCharacter, (steer < 0) ? "sway_right" : "sway_left", 20.0f);
                 }
@@ -739,7 +840,8 @@ void Loco::SequenceAction( void )
     }
 
     // Sequence in the jump animation
-    if ( theIntention == CharacterController::Jump && !GetInteriorManager()->IsInside())
+    // Linux port: CanJump = not inside, unless a mod's interior allows it (CustomInteriorSupport)
+    if ( theIntention == CharacterController::Jump && GetInteriorManager()->CanJump())
     {
         if( !mpCharacter->IsNPC() && 
             mpCharacter->GetSimState()->GetControl() == sim::simSimulationCtrl )
@@ -861,7 +963,8 @@ void Loco::SequenceAction( void )
 
     // Only do the test for turbo when we are not jumping.
     //
-    if ( mpCharacter->GetController()->IsButtonDown( CharacterController::Dash ) && !GetInteriorManager()->IsInside())
+    // Linux port: CanSprint = not inside, unless a mod's interior allows it (CustomInteriorSupport)
+    if ( mpCharacter->GetController()->IsButtonDown( CharacterController::Dash ) && GetInteriorManager()->CanSprint())
     {
         mpCharacter->SetTurbo( true );
     }
@@ -1710,8 +1813,19 @@ void GetOut::DoGetOut( void )
             GetCharacterManager()->SetGarbage(mpCharacter, true);
         }
 
-        mpCharacter->SetFacingDir( mIsDriver ? (rmt::PI / 2) : -(rmt::PI / 2));
-        mpCharacter->SetDesiredDir( mIsDriver ? (rmt::PI / 2) : -(rmt::PI / 2));
+        float facing = mIsDriver ? (rmt::PI / 2) : -(rmt::PI / 2);
+#ifdef RAD_MOD_FILES
+        if( mpCharacter->HasModSeat() && mpCharacter->GetTargetVehicle() != NULL )
+        {
+            // a mod's passenger: the direction it was given, else out of the side of the car its seat is on (the
+            // driver's side jumps PI/2)
+            const Character::ModSeatSettings& mod = mpCharacter->GetModSeatSettings();
+            bool driverSide = mpCharacter->GetModSeatPosition().x * mpCharacter->GetTargetVehicle()->GetDriverLocation().x > 0.0f;
+            facing = mod.jumpDirectionSet ? mod.jumpDirection : ( driverSide ? (rmt::PI / 2) : -(rmt::PI / 2) );
+        }
+#endif
+        mpCharacter->SetFacingDir( facing );
+        mpCharacter->SetDesiredDir( facing );
 
         pSeq->BeginSequence();
         pSeq->AddAction( new DelayAction(0.5f));

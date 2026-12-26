@@ -147,7 +147,11 @@ class Console : public LoadingManager::ProcessRequestsCallback
         enum
         {
             MAX_STRING_LENGTH = 256,
+#ifdef RAD_MOD_FILES
+            MAX_FUNCTIONS = 512,    // Linux port: room for mods' script commands (AdditionalScriptFunctionality)
+#else
             MAX_FUNCTIONS = 256,
+#endif
             MAX_FUNCTION_NAME = 32,
             MAX_HELP_LENGTH = 256,
             MAX_ALIAS_NAME = 32,
@@ -246,6 +250,10 @@ class Console : public LoadingManager::ProcessRequestsCallback
         int mPrevArgc;
         char** mPrevArgv;
 
+        // Linux port: the size of each mArgv / mPrevArgv buffer (MAX_ARG_LENGTH, or more for mods: CustomLimits
+        // [Scripting] ArgumentLengthLimit); GetNextToken truncates to it instead of writing past the end
+        int mArgLength;
+
         //line number for reporting console errors
         int mLineNumber;
         char mFileName[256];
@@ -259,6 +267,9 @@ class Console : public LoadingManager::ProcessRequestsCallback
         bool FoundComment( char** stringPtr );
         char* FindTokenEnd( const char* string );
         char* GetNextToken( char** stringPtr, char* tokenBuffer );
+#ifdef RAD_MOD_FILES
+        int ClampTokenLength( int length, const char* token );
+#endif
         bool ReadToken( char** stringPtr, const char* requiredToken );
 
         bool AddFunc( const char* name,

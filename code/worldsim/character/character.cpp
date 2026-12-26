@@ -418,6 +418,12 @@ mIsInSubstep(true),
 mLean(0.0f, 1.0f, 0.0f),
 mIsLisa(false),
 mIsMarge(false),
+#ifdef RAD_MOD_FILES
+mHasModSeat(false),
+mModSeatPosition(0.0f, 0.0f, 0.0f),
+mModSeatFacing(0.0f),
+mModSeatLastVelocityY(0.0f),
+#endif
 mManaged(false)
 {
 
@@ -733,7 +739,8 @@ void Character::ResetSpeed( void )
 static rmt::Vector dstart,dend;
 void Character::Kick()
 {
-    if(GetInteriorManager()->IsInside())
+    // Linux port: CanKick = not inside, unless a mod's interior allows it (CustomInteriorSupport)
+    if(!GetInteriorManager()->CanKick())
     {
         return;
     }
@@ -1260,6 +1267,12 @@ void Character::AddToPhysics( void )
     sim::CollisionObject* groundPlaneColObj = mGroundPlaneSimState->GetCollisionObject();
 
     AssignCollisionAreaIndex();
+#ifdef RAD_MOD_FILES
+    if( mCollisionAreaIndex == WorldPhysicsManager::INVALID_COLLISION_AREA )
+    {
+        return;     // Linux port: all character areas in use: no collisions (the original indexed area -1)
+    }
+#endif
 
     GetWorldPhysicsManager()->mCollisionManager->AddCollisionObject(
         myColObj, mCollisionAreaIndex );
@@ -1319,6 +1332,12 @@ void NPCharacter::AddToPhysics( void )
     sim::CollisionObject* myColObj = mpSimStateObj->GetCollisionObject();
 
     AssignCollisionAreaIndex();
+#ifdef RAD_MOD_FILES
+    if( mCollisionAreaIndex == WorldPhysicsManager::INVALID_COLLISION_AREA )
+    {
+        return;     // Linux port: all character areas in use: no collisions (the original indexed area -1)
+    }
+#endif
 
     GetWorldPhysicsManager()->mCollisionManager->AddCollisionObject(
         myColObj, mCollisionAreaIndex );
@@ -2710,7 +2729,7 @@ sim::Solving_Answer Character::PreReactToCollision( sim::SimState* pCollidedObj,
         if(pCollidedObj->mAIRefIndex == PhysicsAIRef::redBrickVehicle)
         {
             Vehicle* v = (Vehicle*)pCollidedObj->mAIRefPointer;
-            if(v->mVehicleID == VehicleEnum::HUSKA)
+            if(v->IsHuskModel())
             {
                 Vehicle* ov = GetVehicleCentral()->mHuskPool.FindOriginalVehicleGivenHusk(v);
                 if(ov && (ov == this->mpTargetVehicle))
@@ -5055,6 +5074,14 @@ void Character::Display(void)
         rmt::Vector characterFacing;
 		GetTerrainIntersect( groundPos, groundNormal );
         GetFacing( characterFacing );
+#ifdef RAD_MOD_FILES
+        // Linux port: mods' BugFixes FixCharacterRotations: the facing is relative to what the character stands on
+        static const bool s_fixRotations = shar_ModBugFix( "Visual", "FixCharacterRotations", 1 ) != 0;
+        if( s_fixRotations )
+        {
+            mParentTransform.RotateVector( characterFacing, &characterFacing );
+        }
+#endif
         struct BlobShadowParams p( groundPos, groundNormal, characterFacing );
         const rmt::Vector& pos = rPosition();
         p.ShadowScale = 1.0f - ( ( pos.y - groundPos.y ) * JumpRatio );

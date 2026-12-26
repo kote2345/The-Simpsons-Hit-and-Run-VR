@@ -22,6 +22,32 @@
 // Project Includes
 //========================================
 #include <loading/loadingmanager.h>
+#if defined(RAD_ANDROID) || defined(_WIN32)
+#include <shar_mods.h>
+
+namespace
+{
+// Queue dependencies before the parent callback. Limit cycles and fan-out.
+template <typename Load>
+void LoadAdditional(const char* filename, unsigned maxLength, Load load)
+{
+    static thread_local unsigned depth = 0;
+    static thread_local unsigned remaining = 0;
+    if (!depth) remaining = 32;
+    if (depth >= 4) return;
+    ++depth;
+    for (unsigned i = 0; remaining; ++i)
+    {
+        const char* extra = shar_ModAdditionalFile(filename, i);
+        if (!extra) break;
+        if (strlen(extra) >= maxLength) continue;
+        --remaining;
+        load(extra);
+    }
+    --depth;
+}
+}
+#endif
 #include <loading/filehandlerfactory.h>
 #include <loading/cementfilehandler.h>
 #include <memory/srrmemory.h>
@@ -197,6 +223,12 @@ void LoadingManager::AddRequest
         return;
     }
 
+#if defined(RAD_ANDROID) || defined(_WIN32)
+    LoadAdditional(filename, LoadingRequest::LOADING_FILENAME_LENGTH, [&](const char* extra) {
+        if ((mRequestHead - mRequestTail + MAX_REQUESTS - 1) % MAX_REQUESTS > 5)
+            AddRequest(handlerType, extra, heap, sectionName, groupTag, NULL, NULL);
+    });
+#endif
     unsigned newTail = (mRequestTail + 1) % MAX_REQUESTS;
     
 #ifndef FINAL
@@ -372,6 +404,11 @@ void LoadingManager::LoadSync
 {
     rReleasePrintf("\n\n!!!!!! TRC VIOLATION, USE ASYNC!!!!!!!\n\n");
 //    rAssert( false );
+#if defined(RAD_ANDROID) || defined(_WIN32)
+    LoadAdditional(filename, LoadingRequest::LOADING_FILENAME_LENGTH, [&](const char* extra) {
+        LoadSync(handlerType, extra, heap, sectionName);
+    });
+#endif
 
     unsigned int startTime = radTimeGetMilliseconds();
 

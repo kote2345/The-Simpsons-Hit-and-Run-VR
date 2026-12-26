@@ -26,6 +26,9 @@
 #include "requests.hpp"
 #include "instancedrive.hpp"
 #include "file.hpp"
+#ifdef RAD_MOD_FILES
+#include <shar_mods.h>
+#endif
 
 //=============================================================================
 // Static Data Definitions
@@ -442,6 +445,26 @@ FileOpenRequest::FileOpenRequest( radFile* pFile, radFileOpenFlags flags, bool w
 radDrive::CompletionStatus FileOpenRequest::DoRequest( void )
 {
     radDrive* pDrive = m_pFile->m_pDrive;
+    const char* name = m_pFile->m_Filename;
+    bool overrideFile = false;
+#ifdef RAD_MOD_FILES
+    SharModFile mod{};
+    const char* redirect = nullptr;
+    char redirected[radFileFilenameMax + 1];
+    if (!m_WriteAccess && m_Flags == OpenExisting)
+    {
+        int result = shar_ModResolve(name, &mod, &redirect);
+        overrideFile = result == SHAR_MOD_FILE;
+        if (result == SHAR_MOD_MISSING || (redirect && strlen(redirect) > radFileFilenameMax))
+            return handleError(radDrive::Error, FileNotFound);
+        if (result == SHAR_MOD_REDIRECT)
+        {
+            strcpy(redirected, redirect);
+            for (char* p = redirected; *p; ++p) if (*p == '/') *p = '\\';
+            name = redirected;
+        }
+    }
+#endif
 
     //
     // We first search through all of the cement files on this drive.
@@ -450,10 +473,10 @@ radDrive::CompletionStatus FileOpenRequest::DoRequest( void )
     pLibList->BeginIteration( radCementLibraryBeforeDrive );
 
     radCementLibrary* pLib = NULL;
-    while ( ( pLib = pLibList->GetNext( ) ) != NULL )
+    while ( !overrideFile && ( pLib = pLibList->GetNext( ) ) != NULL )
     {
         unsigned int offset, size;
-        radFile* origFile = pLib->OpenFile( m_pFile->m_Filename, &offset, &size );
+        radFile* origFile = pLib->OpenFile( name, &offset, &size );
         if ( origFile != NULL )
         {
             //
@@ -477,10 +500,10 @@ radDrive::CompletionStatus FileOpenRequest::DoRequest( void )
     //
     // If we got here, then the file was not found in a cement library.
     //
-    radDrive::CompletionStatus status = IsStringKey( m_pFile->m_Filename ) ? radDrive::Error :
+    radDrive::CompletionStatus status = !overrideFile && IsStringKey( name ) ? radDrive::Error :
         pDrive->OpenFile
         (
-            m_pFile->m_Filename,
+            name,
             m_Flags,
             m_WriteAccess,
             &m_pFile->m_Handle,
@@ -509,7 +532,7 @@ radDrive::CompletionStatus FileOpenRequest::DoRequest( void )
     while ( ( pLib = pLibList->GetNext( ) ) != NULL )
     {
         unsigned int offset, size;
-        radFile* origFile = pLib->OpenFile( m_pFile->m_Filename, &offset, &size );
+        radFile* origFile = pLib->OpenFile( name, &offset, &size );
         if ( origFile != NULL )
         {
             //

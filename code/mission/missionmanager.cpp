@@ -51,6 +51,9 @@
 #include <mission/objectives/missionobjective.h>
 #include <mission/rewards/rewardsmanager.h>
 #include <mission/rewards/reward.h>
+#ifdef RAD_MOD_FILES
+#include <mission/rewards/modrewardquests.h>
+#endif
 #include <presentation/gui/ingame/guiscreenhud.h>
 #include <presentation/gui/guisystem.h>
 #include <presentation/gui/backend/guimanagerbackend.h>
@@ -71,6 +74,9 @@
 #include <worldsim/traffic/trafficmanager.h>
 #include <worldsim/worldphysicsmanager.h>
 #include <memory/srrmemory.h>
+#ifdef RAD_MOD_FILES
+#include <mission/modscript.h>
+#endif
 
 #include <mission/animatedicon.h>
 
@@ -292,6 +298,11 @@ void MissionManager::Update( int elapsedTime )
     }
 #endif
 
+#ifdef RAD_MOD_FILES
+    // Mod Launcher CustomRewardQuestSupport: quests done while playing
+    ModRewardQuests::Update( GetCurrentLevelIndex() );
+#endif
+
     if( mLoadingState != STATE_INVALID )
     {
         PerformLoading();
@@ -323,7 +334,11 @@ void MissionManager::Update( int elapsedTime )
             DisableBonusMissions();
         }
 
+#ifdef RAD_MOD_FILES
+        if ( mResetting || currentMission->IsForcedCar() || currentMission->ModResetPlayerOnLoad() )
+#else
         if ( mResetting || currentMission->IsForcedCar() || currentMission->IsRaceMission() )
+#endif
         {
             if ( mResetting || mMissionState != MISSION_RUNNING )
             {
@@ -752,7 +767,11 @@ MEMTRACK_PUSH_GROUP( "MissionManager - Loading" );
                 }
 
 
+#ifdef RAD_MOD_FILES
+                if ( mResetting || mission->IsForcedCar() || mission->ModResetPlayerOnLoad() )
+#else
                 if ( mResetting || mission->IsForcedCar() || mission->IsRaceMission() )
+#endif
                 {
                     GetCurrentMission()->ResetPlayer();
 //					GetCharacterManager()->Update(0.033f);
@@ -799,6 +818,9 @@ MEMTRACK_POP_GROUP( "MissionManager - Loading" );
 void MissionManager::RestartCurrentMission()
 {
     mResetting = true;
+#ifdef RAD_MOD_FILES
+    ModScript::OnRetry();   // Linux port: resume at a mod's checkpoint
+#endif
 
     GetVehicleCentral()->DetachAllCollectibles();
 

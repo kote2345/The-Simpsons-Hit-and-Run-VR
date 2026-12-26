@@ -18,6 +18,11 @@
 #include <SDL.h>
 
 #include <presentation/gui/ingame/guiscreenphonebooth.h>
+#ifdef RAD_MOD_FILES
+#include <p3d/anim/multicontroller.hpp>
+#include <shar_modshops.h>
+#include <shar_modcars.h>
+#endif
 #include <presentation/gui/ingame/guiscreenhud.h>
 #include <presentation/gui/utility/specialfx.h>
 #include <presentation/gui/guimenu.h>
@@ -73,6 +78,10 @@ const float HUSK_CORRECTION_SCALE = 1.0f / 0.5f;
 #endif
 
 const float VEHICLE_LOCKED_IMAGE_ALPHA = 0.5f;
+
+#ifdef RAD_MOD_FILES
+const char* PHONE_BOOTH_3D_BGD_SECTION = "FE_PhoneBooth3DBgd";
+#endif
 
 const tUID CHARACTER_VEHICLE_NAMES[] =
 {
@@ -372,8 +381,76 @@ MEMTRACK_PUSH_GROUP( "CGUIScreenPhoneBooth" );
 
     m_menuTeleport = false;
 #endif
+#ifdef RAD_MOD_FILES
+    if( this->Is3D() )
+    {
+        p3d::inventory->AddSection( PHONE_BOOTH_3D_BGD_SECTION );
+    }
+#endif
 MEMTRACK_POP_GROUP("CGUIScreenPhoneBooth");
 }
+
+#ifdef RAD_MOD_FILES
+bool CGuiScreenPhoneBooth::Is3D() const
+{
+    return GetPhoneBooth3DConfig().enabled && m_previewWindow != NULL && m_previewBgd != NULL &&
+           m_previewPedestal != NULL;
+}
+
+void CGuiScreenPhoneBooth::OnProcessRequestsComplete( void* pUserData )
+{
+    if( reinterpret_cast<Scrooby::Pure3dObject*>( pUserData ) != m_previewBgd )
+    {
+        IGuiScreenRewards::OnProcessRequestsComplete( pUserData );
+        return;
+    }
+
+    // the background scene: as CGuiScreenPurchaseRewards
+    //
+    p3d::inventory->PushSection();
+    p3d::inventory->SelectSection( PHONE_BOOTH_3D_BGD_SECTION );
+    bool currentSectionOnly = p3d::inventory->GetCurrentSectionOnly();
+    p3d::inventory->SetCurrentSectionOnly( true );
+
+    tDrawable* drawable = p3d::find<tDrawable>( "Pedestal_Scenegraph" );
+    if( drawable != NULL )
+    {
+        m_previewBgd->SetDrawable( drawable );
+        if( GetPhoneBooth3DConfig().fullScreen )
+        {
+            // FullScreen (the default): the scene over the whole 640x480 page, which fills the window; FullScreen=0
+            // keeps the page's own boxes
+            Scrooby::Pure3dObject* objects[] = { m_previewBgd, m_previewPedestal, m_previewWindow };
+            for( unsigned int i = 0; i < sizeof( objects ) / sizeof( objects[ 0 ] ); i++ )
+            {
+                objects[ i ]->SetPosition( 0, 0 );
+                objects[ i ]->SetBoundingBoxSize( 640, 480 );
+            }
+        }
+        tCamera* camera = p3d::find<tCamera>( "Pedestal_Camera" );
+        m_previewBgd->SetCamera( camera );
+        m_previewPedestal->SetCamera( camera );
+        m_previewWindow->SetCamera( camera );
+        m_previewBgd->SetMultiController( p3d::find<tMultiController>( "Pedestal_MasterController" ) );
+        if( camera != NULL )
+        {
+            m_previewPedestal->SetVisible( true );
+            m_previewBgd->SetVisible( true );
+        }
+        else
+        {
+            fprintf( stderr, "phone booth: no Pedestal_Camera in %s\n", GetPhoneBooth3DConfig().backgroundPath );
+        }
+    }
+    else
+    {
+        fprintf( stderr, "phone booth: no Pedestal_Scenegraph in %s\n", GetPhoneBooth3DConfig().backgroundPath );
+    }
+
+    p3d::inventory->SetCurrentSectionOnly( currentSectionOnly );
+    p3d::inventory->PopSection();
+}
+#endif
 
 //===========================================================================
 // CGuiScreenPhoneBooth::~CGuiScreenPhoneBooth
@@ -389,6 +466,12 @@ MEMTRACK_POP_GROUP("CGUIScreenPhoneBooth");
 //===========================================================================
 CGuiScreenPhoneBooth::~CGuiScreenPhoneBooth()
 {
+#ifdef RAD_MOD_FILES
+    if( this->Is3D() )
+    {
+        p3d::inventory->DeleteSection( PHONE_BOOTH_3D_BGD_SECTION );
+    }
+#endif
 #ifdef SRR2_OVERRIDE_CAR_SELECTION
     if( m_pMenu != NULL )
     {
@@ -676,6 +759,24 @@ eFEHotspotType CGuiScreenPhoneBooth::CheckCursorAgainstHotspots( float x, float 
 //===========================================================================
 void CGuiScreenPhoneBooth::InitIntro()
 {
+#ifdef RAD_MOD_FILES
+    if( this->Is3D() )
+    {
+        GetLoadingManager()->AddRequest( FILEHANDLER_PURE3D,
+                                         GetPhoneBooth3DConfig().backgroundPath,
+                                         GMA_LEVEL_MISSION,
+                                         PHONE_BOOTH_3D_BGD_SECTION,
+                                         PHONE_BOOTH_3D_BGD_SECTION,
+                                         this,
+                                         reinterpret_cast<void*>( m_previewBgd ) );
+        // the pedestal and background show once the background's camera is in (OnProcessRequestsComplete):
+        // drawn without one, their billboards crashed
+        if( m_previewImage != NULL )
+        {
+            m_previewImage->SetVisible( false );
+        }
+    }
+#endif
     IGuiScreenRewards::InitIntro();
 
     // hide lock by default
@@ -765,6 +866,18 @@ void CGuiScreenPhoneBooth::InitOutro()
 
     CGuiScreenHud::UpdateNumCoinsDisplay( 0, false );
 
+#ifdef RAD_MOD_FILES
+    if( this->Is3D() )
+    {
+        p3d::pddi->DrawSync();
+        m_previewPedestal->SetVisible( false );
+        m_previewBgd->SetVisible( false );
+        m_previewBgd->SetDrawable( NULL );
+        m_previewBgd->SetCamera( NULL );
+        m_previewBgd->SetMultiController( NULL );
+        p3d::inventory->RemoveSectionElements( PHONE_BOOTH_3D_BGD_SECTION );
+    }
+#endif
     IGuiScreenRewards::InitOutro();
 
     // notify sound manager that game is un-paused
@@ -776,6 +889,40 @@ void
 CGuiScreenPhoneBooth::On3DModelLoaded( const PreviewObject* previewObject )
 {
     p3d::pddi->DrawSync();
+
+#ifdef RAD_MOD_FILES
+    if( this->Is3D() )
+    {
+        // 3D phone booth (mods): as the car shop, standing on the pedestal, scaled to the configured radius
+        //
+        tDrawable* drawable = p3d::find<tDrawable>( previewObject->nameModel );
+        if( drawable != NULL )
+        {
+            m_previewWindow->SetDrawable( drawable );
+            // DarkenLockedCars: locked cars drawn with the scene's lights dimmed (set for every model, so a dark one
+            // does not stay dark)
+            m_previewWindow->SetLightScale( GetPhoneBooth3DConfig().darkenLockedCars && !previewObject->isUnlocked ?
+                                            0.25f : 1.0f );
+            rmt::Box3D box3D;
+            drawable->GetBoundingBox( &box3D );
+            m_previewWindow->SetDrawableTranslation( 0.0f, -box3D.low.y, 0.0f );
+            rmt::Sphere sphere;
+            drawable->GetBoundingSphere( &sphere );
+            if( sphere.radius > 0.0f )
+            {
+                const SharModCar* modCar = shar_ModCar( previewObject->name );
+                float previewScale = modCar != NULL && modCar->previewScale != SHAR_MODCAR_UNSET ? modCar->previewScale : 1.0f;
+                m_previewWindow->SetDrawableScale( previewScale * GetPhoneBooth3DConfig().radius / sphere.radius );
+            }
+        }
+        else
+        {
+            fprintf( stderr, "phone booth: no preview model %s in %s\n", previewObject->nameModel,
+                            previewObject->filenameModel );
+        }
+        return;
+    }
+#endif
 
     rAssert( m_previewImage != NULL );
     m_previewImage->SetVisible( true );
@@ -837,7 +984,14 @@ CGuiScreenPhoneBooth::On3DModelLoaded( const PreviewObject* previewObject )
         }
         else
         {
+#ifdef RAD_MOD_FILES
+            // Linux port: a car without a 2D image (rocke_v, cBlbart, mods' cars): the previous car's sprite
+            // was unloaded with its section, drawing it corrupted memory; show none
+            m_previewImage->SetRawSprite( NULL, true );
+            m_previewImage->SetVisible( false );
+#else
             rAssertMsg( false, "*** Can't find 2D vehicle image!!" );
+#endif
         }
     }
 }
@@ -864,11 +1018,21 @@ CGuiScreenPhoneBooth::InitMenu()
     {
         Reward* pReward = NULL;
 
+#ifdef RAD_MOD_FILES
+        // the level's quest rewards, mods' (CustomRewardQuestSupport) included
+        for( int j = 0; j < GetRewardsManager()->GetNumRewards( i ); j++ )
+        {
+            pReward = GetRewardsManager()->GetRewardAt( i, j );
+            if( pReward != NULL &&
+                pReward->GetRewardType() == Reward::ALT_PLAYERCAR &&
+                m_numPreviewVehicles < MAX_NUM_PREVIEW_VEHICLES - 1 )
+#else
         for( int j = (Reward::eBlank + 1); j < Reward::NUM_QUESTS; j++ )
         {
             pReward = GetRewardsManager()->GetReward( i, (Reward::eQuestType)j );
             if( pReward != NULL &&
                 pReward->GetRewardType() == Reward::ALT_PLAYERCAR )
+#endif
             {
                 rAssert( m_numPreviewVehicles < MAX_NUM_PREVIEW_VEHICLES - 1 );
                 m_numPreviewVehicles = this->InsertPreviewObject( m_previewVehicles,
@@ -900,6 +1064,13 @@ CGuiScreenPhoneBooth::InitMenu()
                                                               true );
         }
     }
+
+#ifdef RAD_MOD_FILES
+    // Mod Launcher CustomShopSupport <PhoneBooth> for this booth: included/excluded/free cars, HideLocked
+    //
+    m_numPreviewVehicles = this->ApplyModShop( m_previewVehicles, m_numPreviewVehicles, MAX_NUM_PREVIEW_VEHICLES - 1,
+                                               SHAR_SHOP_PHONE_BOOTH, NULL );
+#endif
 
     rAssertMsg( m_numPreviewVehicles > 0, "No vehicle selections!" );
 

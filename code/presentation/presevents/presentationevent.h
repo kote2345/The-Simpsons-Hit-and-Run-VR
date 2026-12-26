@@ -56,7 +56,7 @@ class PresentationEvent : public AnimationPlayer::LoadDataCallBack
         };
 
         PresentationEventCallBack* pCallback;
-        char fileName[64];
+        char fileName[256];
         bool bInInventory;
 
         // set ClearWhenDone to true to clear all data when this event finishes

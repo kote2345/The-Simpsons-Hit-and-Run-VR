@@ -1300,6 +1300,18 @@ void SoundManager::PlayCarOptionMenuStinger()
     m_soundFXPlayer->PlayCarOptionStinger( GetCarVolume() );
 }
 
+#ifdef RAD_MOD_FILES
+void SoundManager::PlayModSound( const char* resource )
+{
+    if( m_isMuted || m_soundFXPlayer == NULL )
+    {
+        return;
+    }
+
+    m_soundFXPlayer->PlayModSound( resource );
+}
+#endif
+
 //=============================================================================
 // SoundManager::PlayDialogueOptionMenuStinger
 //=============================================================================
@@ -1495,6 +1507,11 @@ void SoundManager::MuteNISPlayers()
 void SoundManager::UnmuteNISPlayers()
 {
     m_pSoundRenderMgr->GetTuner()->UnmuteNIS();
+}
+
+bool SoundManager::ModTriggerMusicEvent( const char* name )
+{
+    return m_musicPlayer != NULL && m_musicPlayer->ModTriggerEventByName( name );
 }
 
 //=============================================================================

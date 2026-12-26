@@ -148,6 +148,7 @@ protected:
     void RunSpanishSoundScripts( void );
 #endif
     void RunCarSoundScripts( void );
+    bool RunModSoundScript(const char* name, bool tuning=false);
     void RunTuningSoundScripts( void );
 #endif
 
