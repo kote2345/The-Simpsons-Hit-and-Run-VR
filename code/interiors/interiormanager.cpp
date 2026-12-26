@@ -489,9 +489,12 @@ public:
         if((mTimeToCoinSpawn > 0) && ((mTimeToCoinSpawn - (int)elapsedTime) <= 0)) 
         {
             mTimeToCoinSpawn = 0;
-            rmt::Vector pos;
-            draw->GetPosition(&pos);
-            GetCoinManager()->SpawnInstantCoins(binding->coins, pos);
+            if(draw)
+            {
+                rmt::Vector pos;
+                draw->GetPosition(&pos);
+                GetCoinManager()->SpawnInstantCoins(binding->coins, pos);
+            }
         }
 
         if(mTimeToCameraShake > 0)
@@ -509,7 +512,10 @@ public:
 
         gagPlayer->Update( elapsedTime );
 
-        draw->SimUpdate( static_cast< float >( elapsedTime) );
+        if(draw)
+        {
+            draw->SimUpdate( static_cast< float >( elapsedTime) );
+        }
     }
 
     InteriorManager::GagBinding* GetBinding(void) { return binding; }
@@ -783,8 +789,18 @@ public:
         // Add gag animation to renderer
         //
         HeapMgr()->PushHeap(GMA_LEVEL_OTHER);
-        draw = new GagDrawable(this);
-        draw->AddRef();
+        // Mod-provided gag p3Ds can lack the GagScene node, which leaves the
+        // NIS player without a drawable. Skip the visual in that case instead
+        // of dereferencing NULL inside the GagDrawable constructor.
+        if(gagPlayer->GetDrawable() != NULL)
+        {
+            draw = new GagDrawable(this);
+            draw->AddRef();
+        }
+        else
+        {
+            rReleasePrintf( "Gag '%s' has no drawable; skipping gag visual.\n", binding->gagFileName );
+        }
 
 
         if(binding->triggered)
@@ -838,20 +854,23 @@ public:
             }
         }
 
-        if(gagPos == rmt::Vector(0.0f,0.0f,0.0f))
+        if(draw)
         {
-            rmt::Box3D box;
-            draw->GetBoundingBox(&box);
-            rmt::Vector c = box.high + box.low;
-            c /= 2;
-            draw->SetPosition(false, c);
-        }
-        else
-        {
-            draw->SetPosition(true, gagPos);
-        }
+            if(gagPos == rmt::Vector(0.0f,0.0f,0.0f))
+            {
+                rmt::Box3D box;
+                draw->GetBoundingBox(&box);
+                rmt::Vector c = box.high + box.low;
+                c /= 2;
+                draw->SetPosition(false, c);
+            }
+            else
+            {
+                draw->SetPosition(true, gagPos);
+            }
 
-        ((WorldRenderLayer*)GetRenderManager()->mpLayer(RenderEnums::LevelSlot))->pWorldScene()->Add(draw);
+            ((WorldRenderLayer*)GetRenderManager()->mpLayer(RenderEnums::LevelSlot))->pWorldScene()->Add(draw);
+        }
 
         p3d::inventory->PopSection();
         p3d::inventory->SetCurrentSectionOnly(oldOnly);
