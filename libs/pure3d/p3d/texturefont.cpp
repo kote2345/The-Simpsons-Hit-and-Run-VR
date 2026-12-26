@@ -240,10 +240,14 @@ tTextureFont::DisplayLine(const P3D_UNICODE* text, int formatting) const
     while ((text[currChar]) && (text[currChar]!=(P3D_UNICODE)'\n'))
     {
         currGlyph = FindGlyph(text[currChar]);
-        if (!currGlyph)
+        // FindGlyph returns -1 for codes absent from the font (e.g. localized
+        // text outside the glyph table). Indexing glyphs[-1] reads out of
+        // bounds and crashes; the other loops in this function already guard
+        // both cases.
+        if ((!currGlyph) || (currGlyph == -1))
         {
             currGlyph = missingGlyph;
-        }                
+        }
         width += glyphs[currGlyph].GetLeftBearing();
         DrawBlank(stream, x, width);
         x += glyphs[currGlyph].GetWidth() + width;
