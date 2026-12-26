@@ -364,6 +364,11 @@ void FrontEndRenderLayer::Render()
         screenId==CGuiWindow::GUI_SCREEN_ID_PAUSE_SUNDAY ||
         screenId==CGuiWindow::GUI_SCREEN_ID_PAUSE_MISSION;
     const bool spatialFrontend=guiContext==CONTEXT_BOOTUP ||
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+        // Conversation choices live on LetterBoxButtons during gameplay,
+        // before the mission briefing switches to the pause context.
+        screenId==CGuiWindow::GUI_SCREEN_ID_LETTER_BOX ||
+#endif
         guiContext==CONTEXT_PAUSE ||
         pauseScreen ||
         loadingScreen ||
