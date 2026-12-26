@@ -145,6 +145,8 @@ void TrafficSoundPlayer::Activate( positionalSoundSettings* soundSettings,
 //=============================================================================
 void TrafficSoundPlayer::Deactivate()
 {
+    m_hornPlayer.UnsetPositionCarrier();
+    m_overlayPlayer.UnsetPositionCarrier();
     VehiclePositionalSoundPlayer::Deactivate();
 
     if( m_hornTimer != NULL )
@@ -171,6 +173,8 @@ void TrafficSoundPlayer::Deactivate()
 //=============================================================================
 void TrafficSoundPlayer::ServiceOncePerFrame()
 {
+    if( !IsActive() ) return;
+
     float pitch;
 
     VehiclePositionalSoundPlayer::ServiceOncePerFrame();

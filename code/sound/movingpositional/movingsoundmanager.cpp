@@ -278,6 +278,7 @@ void MovingSoundManager::addTrafficSound( const char* soundName, Vehicle* vehicl
         if( !m_trafficPlayer[i].IsActive() )
         {
             m_trafficPlayer[i].ActivateByName( soundName, vehiclePtr );
+            if( !m_trafficPlayer[i].IsActive() ) return;
             m_trafficPlayer[i].TiePitchToVelocity( tiePitchToVelocity );
 
             //

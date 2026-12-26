@@ -145,6 +145,9 @@ void VehiclePositionalSoundPlayer::Activate( positionalSoundSettings* soundSetti
 //=============================================================================
 void VehiclePositionalSoundPlayer::Deactivate()
 {
+    // Stop can complete asynchronously, or do nothing for a missing clip.
+    m_player.UnsetPositionCarrier();
+    m_explosionPlayer.UnsetPositionCarrier();
     m_vehicle = NULL;
     m_tiePitchToVelocity = false;
 

@@ -98,7 +98,8 @@ PositionalSoundPlayer::PositionalSoundPlayer( ) :
 //=============================================================================
 PositionalSoundPlayer::~PositionalSoundPlayer()
 {
-    delete m_positionCarrier;
+    // SetPositionCarrier borrows the owning sound player's address.
+    UnsetPositionCarrier();
 
     if( m_positionalSettings != NULL )
     {
@@ -214,6 +215,11 @@ void PositionalSoundPlayer::ServiceOncePerFrame()
 void PositionalSoundPlayer::SetPositionCarrier( PositionCarrier& movingSound )
 {
     m_positionCarrier = &movingSound;
+}
+
+void PositionalSoundPlayer::UnsetPositionCarrier()
+{
+    m_positionCarrier = NULL;
 }
 
 //=============================================================================
