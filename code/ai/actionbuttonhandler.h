@@ -1076,13 +1076,9 @@ protected:
 protected:
 //    AnimEntityDSGWrapper* mpGameObject;
     AnimatedIcon* mAnimatedIcon;
-    // OpenXR on foot: entering the pickup trigger only marks this collectible
-    // as the nearby candidate. Body contact never collects it; grip does.
-    Character* mPendingCollector;
     void FinishCollect( Character* pCharacter );
-    bool TryGripCollect( Character* pCharacter );
-    // Subclass-specific rewards/VFX (cards, wrench, nitro). Called only when
-    // the collect actually completes (after hand grab in VR on foot).
+    // Subclass-specific rewards/VFX (cards, wrench, nitro). Called when the
+    // collect completes.
     virtual void OnCollectEffects( Character* pCharacter ) {}
 private:
     bool mbCollected : 1;

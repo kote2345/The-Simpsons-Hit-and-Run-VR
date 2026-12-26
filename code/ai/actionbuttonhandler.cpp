@@ -3338,7 +3338,6 @@ Collectible::Collectible( ActionEventLocator* pActionEventLocator )
 :
 ActionEventHandler( pActionEventLocator ),
 mAnimatedIcon( NULL ),
-mPendingCollector( NULL ),
 mbCollected( false )
 //mpGameObject( 0 )
 {  
@@ -3475,7 +3474,6 @@ void Collectible::OnReset( void )
 void Collectible::ResetCollectible()
 {
     mbCollected = false;
-    mPendingCollector = NULL;
 }
 
 
@@ -3504,7 +3502,6 @@ void Collectible::OnUpdate( float timeins )
             if ( IsRespawnTimeExpired( ) )
             {
                 mbCollected = false;
-                mPendingCollector = NULL;
                 SetRespawnTime( sfCollectibleRespawnTime );
 
                 // Reactivate the trigger volumes.
@@ -3523,21 +3520,6 @@ void Collectible::OnUpdate( float timeins )
     {
         if ( mAnimatedIcon )
             mAnimatedIcon->Update( rmt::FtoL(timeins * 1000.0f) );
-
-#if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
-        // Proven functional interaction model: the normal pickup trigger only
-        // selects the nearby collectible. It never collects on body contact.
-        // While selected, either controller grip may complete the pickup.
-        if ( mPendingCollector && TryGripCollect( mPendingCollector ) )
-        {
-            VRPICKUP_LOG("AB GRIP_CANDIDATE_SUCCESS this=%p locator=%p char=%p leftGrip=%.3f rightGrip=%.3f",
-                         this, mpActionEventLocator, mPendingCollector,
-                         SharOpenXR::GetHandGripValue(0), SharOpenXR::GetHandGripValue(1));
-            Character* collector = mPendingCollector;
-            mPendingCollector = NULL;
-            FinishCollect( collector );
-        }
-#endif
     }
 }
 /*
@@ -3585,110 +3567,18 @@ void Collectible::FinishCollect( Character* pCharacter )
     GetEventManager()->TriggerEvent( EVENT_COLLECT_OBJECT );
 }
 
-bool Collectible::TryGripCollect( Character* pCharacter )
-{
-#if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
-    if ( !pCharacter || pCharacter->IsInCar() || !mpActionEventLocator )
-        return false;
-
-    // Keep the proven trigger-as-candidate behavior, then require the same
-    // controller that is gripping to be physically close to the pickup.
-    // GetHandWorldPosition() is backed by the exact rendered-hand world pose.
-    static const float GRIP_THRESHOLD = 0.20f;
-    static const float HAND_PROXIMITY_RADIUS = 0.70f;
-
-    rmt::Vector itemPos;
-    // Use the rendered pickup drawable's actual world-space centre. The
-    // ActionEventLocator is typically at the trigger/floor origin and can sit
-    // well below the visible wrench/card/nitro mesh.
-    if ( mAnimatedIcon )
-        mAnimatedIcon->GetPosition( itemPos );
-    else
-        mpActionEventLocator->GetLocation( &itemPos );
-
-    bool anyGripActive = false;
-    for ( unsigned hand = 0; hand < 2; ++hand )
-    {
-        const float grip = SharOpenXR::GetHandGripValue( hand );
-        if ( grip < 0.05f )
-            continue;
-
-        anyGripActive = true;
-
-        rmt::Vector handPos;
-        const bool handValid = SharOpenXR::GetHandWorldPosition( hand, &handPos );
-        float distance = -1.0f;
-        if ( handValid )
-        {
-            rmt::Vector delta = handPos;
-            delta.Sub( itemPos );
-            distance = delta.Magnitude();
-        }
-
-        VRPICKUP_LOG("AB HAND_PROBE this=%p locator=%p hand=%u grip=%.3f valid=%d distance=%.3f radius=%.2f item=(%.3f %.3f %.3f) handpos=(%.3f %.3f %.3f)",
-                     this, mpActionEventLocator, hand, grip, handValid ? 1 : 0,
-                     distance, HAND_PROXIMITY_RADIUS, itemPos.x, itemPos.y, itemPos.z,
-                     handValid ? handPos.x : 0.0f, handValid ? handPos.y : 0.0f,
-                     handValid ? handPos.z : 0.0f);
-
-        if ( grip >= GRIP_THRESHOLD && handValid && distance <= HAND_PROXIMITY_RADIUS )
-        {
-            VRPICKUP_LOG("AB HAND_GRIP_SUCCESS this=%p locator=%p hand=%u grip=%.3f distance=%.3f",
-                         this, mpActionEventLocator, hand, grip, distance);
-            return true;
-        }
-    }
-
-    if ( !anyGripActive )
-        return false;
-    return false;
-#else
-    (void)pCharacter;
-    return false;
-#endif
-}
-
 void Collectible::OnEnter( Character* pCharacter )
 {
     if ( IsCollected() )
         return;
 
-#if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
-    // On-foot VR: body contact only selects this pickup as the nearby candidate.
-    // It NEVER performs collection. Grip is checked independently in OnUpdate.
-    if ( !pCharacter || !pCharacter->IsInCar() )
-    {
-        mPendingCollector = pCharacter;
-        rmt::Vector dbgItem(0.0f, 0.0f, 0.0f);
-        rmt::Vector dbgPlayer(0.0f, 0.0f, 0.0f);
-        if ( mpActionEventLocator ) mpActionEventLocator->GetLocation( &dbgItem );
-        if ( pCharacter ) pCharacter->GetPosition( dbgPlayer );
-        VRPICKUP_LOG("AB BODY_ENTER_ARMED this=%p locator=%p char=%p item=(%.3f %.3f %.3f) player=(%.3f %.3f %.3f)",
-                     this, mpActionEventLocator, pCharacter,
-                     dbgItem.x, dbgItem.y, dbgItem.z, dbgPlayer.x, dbgPlayer.y, dbgPlayer.z);
-        return;
-    }
-    VRPICKUP_LOG("AB VEHICLE_ENTER_ALLOWED this=%p locator=%p char=%p",
-                 this, mpActionEventLocator, pCharacter);
-#endif
-
-    VRPICKUP_LOG("AB OnEnter calling FinishCollect this=%p locator=%p char=%p",
-                 this, mpActionEventLocator, pCharacter);
+    // Body contact collects the pickup directly, as in the original game.
     FinishCollect( pCharacter );
 }
 
 void Collectible::OnExit( Character* pCharacter )
 {
-#if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
-    if ( !pCharacter || mPendingCollector == pCharacter )
-    {
-        VRPICKUP_LOG("AB BODY_EXIT_DISARMED this=%p locator=%p char=%p",
-                     this, mpActionEventLocator, pCharacter);
-        mPendingCollector = NULL;
-    }
-#else
-    (void)pCharacter;
-#endif
+    // Do nothing.
 }
 
 /*
