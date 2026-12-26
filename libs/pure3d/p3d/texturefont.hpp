@@ -139,6 +139,9 @@ public:
 
 protected:
     ~tTextureFontLoader() {}
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+    static void AddRussianGlyphs(tTextureFont* font);
+#endif
     virtual tEntity* LoadObject(tChunkFile*, tEntityStore* store);
 };
 

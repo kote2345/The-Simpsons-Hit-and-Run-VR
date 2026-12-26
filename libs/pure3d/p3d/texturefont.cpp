@@ -14,6 +14,9 @@
 #include <p3d/matrixstack.hpp>
 
 #include <string.h>
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+#include <windows.h>
+#endif
 static const unsigned TEXTURE_FONT_VERSION = 0;
 
 const unsigned int BACKGROUND_GLYPH_INDEX = 0;
@@ -474,7 +477,128 @@ tTextureFontLoader::LoadObject(tChunkFile* f, tEntityStore* store)
     }
     loader->Release();
 
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+    AddRussianGlyphs(font);
+#endif
     font->SetMissingLetter(0x7f7f); // special character rendered as rectangle by the font for srr2 xbox tcr
     return font;
 }
+
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+// A mod can replace the UI font while keeping localized base-game strings.
+// Append a texture page only for letters the supplied font cannot display.
+void tTextureFontLoader::AddRussianGlyphs(tTextureFont* font)
+{
+    if(!font->numGlyphs || !font->numTextures || font->fontHeight<=0)return;
+    wchar_t letters[66];
+    int count=0;
+    for(int c=0x401;c<=0x451;++c)
+    {
+        if(c!=0x401 && c!=0x451 && (c<0x410 || c>0x44f))continue;
+        if(font->FindGlyph(c)<0)letters[count++]=static_cast<wchar_t>(c);
+    }
+    if(!count)return;
+
+    const int side=512, cellHeight=56;
+    HDC dc=CreateCompatibleDC(nullptr);
+    if(!dc)return;
+    BITMAPINFO info={};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=side;
+    info.bmiHeader.biHeight=-side;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    void* pixels=nullptr;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    HFONT face=CreateFontW(-42,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,RUSSIAN_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Arial");
+    tTexture* page=nullptr;
+    int widths[66]={};
+    if(bitmap && pixels && face)
+    {
+        SelectObject(dc,bitmap);
+        SelectObject(dc,face);
+        memset(pixels,0,side*side*4);
+        SetTextColor(dc,RGB(255,255,255));
+        SetBkMode(dc,TRANSPARENT);
+        bool ok=true;
+        for(int i=0;i<count;++i)
+        {
+            SIZE size={};
+            if(!GetTextExtentPoint32W(dc,letters+i,1,&size) || size.cx>58 ||
+               size.cy>cellHeight-2 || !TextOutW(dc,(i%8)*64+2,
+               (i/8)*cellHeight+(cellHeight-size.cy)/2,letters+i,1))
+            {
+                ok=false;
+                break;
+            }
+            widths[i]=size.cx+2;
+        }
+        GdiFlush();
+        if(ok)
+        {
+            page=new tTexture;
+            page->AddRef();
+            pddiLockInfo* lock=page->Create(side,side,32,8,1)?page->Lock(0):nullptr;
+            if(lock)
+            {
+                for(int y=0;y<side;++y)
+                {
+                    unsigned* row=reinterpret_cast<unsigned*>(static_cast<char*>(lock->bits)+y*lock->pitch);
+                    const unsigned* src=static_cast<unsigned*>(pixels)+y*side;
+                    for(int x=0;x<side;++x)row[x]=0x00ffffffu|(src[x]<<24);
+                }
+                page->Unlock(0);
+            }
+            else
+            {
+                page->Release();
+                page=nullptr;
+            }
+        }
+    }
+    DeleteDC(dc);
+    if(face)DeleteObject(face);
+    if(bitmap)DeleteObject(bitmap);
+    if(!page)return;
+
+    tTexture** textures=new tTexture*[font->numTextures+1];
+    for(unsigned i=0;i<font->numTextures;++i)textures[i]=font->textures[i];
+    textures[font->numTextures]=page;
+    delete[] font->textures;
+    font->textures=textures;
+
+    // Merge in codepoint order for FindGlyph's binary search.
+    const unsigned total=font->numGlyphs+count;
+    tTextureGlyph* glyphs=new tTextureGlyph[total];
+    unsigned short* codes=new unsigned short[total];
+    unsigned old=0;
+    int i=0;
+    const float scale=font->fontHeight/(cellHeight-2);
+    for(unsigned n=0;n<total;++n)
+    {
+        tTextureGlyph& g=glyphs[n];
+        if(i==count || (old<font->numGlyphs && font->mGlyphCodes[old]<letters[i]))
+            g=font->glyphs[old++];
+        else
+        {
+            const float u=(i%8)*64+1, y=(i/8)*cellHeight+1;
+            g.code=letters[i];
+            g.textureNum=font->numTextures;
+            g.bottomLeft=rmt::Vector2(u/side,1-(y+cellHeight-2)/side);
+            g.topRight=rmt::Vector2((u+widths[i])/side,1-y/side);
+            g.leftBearing=g.rightBearing=0;
+            g.advance=g.width=widths[i]*scale;
+            ++i;
+        }
+        codes[n]=g.code;
+    }
+    delete[] font->glyphs;
+    delete[] font->mGlyphCodes;
+    font->glyphs=glyphs;
+    font->mGlyphCodes=codes;
+    font->numGlyphs=total;
+    ++font->numTextures;
+}
+#endif
 
