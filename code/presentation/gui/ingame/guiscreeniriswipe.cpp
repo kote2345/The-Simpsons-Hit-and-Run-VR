@@ -337,7 +337,11 @@ void CGuiScreenIrisWipe::InitOutro()
     if( g_doNotOpenOnNextOutro )
     {
         g_doNotOpenOnNextOutro = false;
-        // Keep the VR cover closed too: this handoff explicitly skips opening.
+#if defined(RAD_ANDROID) || defined(SRR2_OPENXR_PLATFORM_WIN32)
+        // The mission briefing replaces this screen without an opening
+        // animation. Its controls must not stay behind the global VR cover.
+        SharOpenXR::SetIrisAnimation( NULL, 0.0f );
+#endif
     }
     else
     {
