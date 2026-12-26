@@ -300,9 +300,11 @@ void AdaptVrConsoleInput(const char* name,float value,bool desktop,
         // B precedes Y in every snapshot. Write each shared Win32 input once,
         // so releasing one source cannot cancel the other.
         set("feFunction2",value);
+        // Quest uses DoAction both on foot and in the car. Win32 checks
+        // a separate GetOutCar input for both the press and the hold.
         const float action=GetSharedVrState().vrModeEnabled?std::max(state->backButton,value):value;
         set("DoAction",action);
-        set("GetOutCar",value);
+        set("GetOutCar",action);
     }
     else if(!std::strcmp(name,"Start"))set("feStart",value);
     else if(!std::strcmp(name,"LeftTrigger"))
