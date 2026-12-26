@@ -242,9 +242,16 @@ static void SyncInputActions()
  XrActionsSyncInfo sync={XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
  const XrResult syncResult=syncActions(session,&sync);
  if(XR_FAILED(syncResult)){SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"PCVR input: xrSyncActions failed (%d)",static_cast<int>(syncResult));ResetVirtualController();return;}
- bool anyActionActive=false;
- auto value=[&anyActionActive](XrAction action){XrActionStateGetInfo get={XR_TYPE_ACTION_STATE_GET_INFO};get.action=action;XrActionStateFloat state={XR_TYPE_ACTION_STATE_FLOAT};const bool ok=XR_SUCCEEDED(getFloat(session,&get,&state))&&state.isActive;anyActionActive|=ok;return ok?state.currentState:0.0f;};
- auto pressed=[&anyActionActive](XrAction action){XrActionStateGetInfo get={XR_TYPE_ACTION_STATE_GET_INFO};get.action=action;XrActionStateBoolean state={XR_TYPE_ACTION_STATE_BOOLEAN};const bool ok=XR_SUCCEEDED(getBoolean(session,&get,&state))&&state.isActive;anyActionActive|=ok;return ok&&state.currentState;};
+ auto value=[](XrAction action){
+  XrActionStateGetInfo get={XR_TYPE_ACTION_STATE_GET_INFO};get.action=action;
+  XrActionStateFloat state={XR_TYPE_ACTION_STATE_FLOAT};
+  return XR_SUCCEEDED(getFloat(session,&get,&state))&&state.isActive?state.currentState:0.0f;
+ };
+ auto pressed=[](XrAction action){
+  XrActionStateGetInfo get={XR_TYPE_ACTION_STATE_GET_INFO};get.action=action;
+  XrActionStateBoolean state={XR_TYPE_ACTION_STATE_BOOLEAN};
+  return XR_SUCCEEDED(getBoolean(session,&get,&state))&&state.isActive&&state.currentState;
+ };
  InputManager* manager=InputManager::GetInstance();UserController* controller=manager?manager->GetController(0):NULL;
  if(!controller)return;
  // The shared binder emits every console control on every XR frame, including
@@ -282,14 +289,6 @@ static void SyncInputActions()
  }
  developerLeftGripHeld=leftDeveloperGrip;
  developerRightGripHeld=rightDeveloperGrip;
- static uint32_t inputLogCounter=0;
- if((++inputLogCounter%300)==1)
-  SDL_Log("PCVR input: active=%d sticks=%.2f %.2f / %.2f %.2f buttons=%.0f%.0f%.0f%.0f start=%.0f triggers=%.2f %.2f grips=%.2f %.2f dev=%d ids=%d,%d,%d,%d,%d",
-          anyActionActive?1:0,raw.move.x,raw.move.y,raw.look.x,raw.look.y,
-          raw.select,raw.back,raw.attack,raw.use,raw.menu,raw.leftTrigger,raw.rightTrigger,
-          raw.leftGrip,raw.rightGrip,IsDeveloperMenusEnabled()?1:0,
-          controller->GetIdByName("feSelect"),controller->GetIdByName("MoveUp"),controller->GetIdByName("feStart"),
-          controller->GetIdByName("feL1"),controller->GetIdByName("feR1"));
 }
 
 bool InitializeRuntime(){
