@@ -190,7 +190,64 @@ static void LogOutputFunction( void *userdata, int category, SDL_LogPriority pri
 //
 //=============================================================================
 #ifdef RAD_MOD_FILES
-static bool restartAfterShutdown=false;
+#if defined(SRR2_OPENXR_PLATFORM_WIN32)
+#include <cstdlib>
+namespace
+{
+const wchar_t restartParent[]=L"SRR2_PCVR_RESTART_PARENT";
+
+bool WaitForPreviousGame()
+{
+    wchar_t value[16]={};
+    DWORD length=GetEnvironmentVariableW(restartParent,value,16);
+    if(!length)return true;
+    SetEnvironmentVariableW(restartParent,nullptr);
+    if(length>=16)return false;
+    DWORD pid=wcstoul(value,nullptr,10);
+    if(!pid || pid==GetCurrentProcessId())return false;
+    HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,pid);
+    if(!parent)return GetLastError()==ERROR_INVALID_PARAMETER; // Already gone.
+    DWORD result=WaitForSingleObject(parent,60000);
+    CloseHandle(parent);
+    return result==WAIT_OBJECT_0;
+}
+
+bool LaunchReplacement()
+{
+    static wchar_t exe[32768],command[32768],directory[32768];
+    DWORD length=GetModuleFileNameW(nullptr,exe,32768);
+    if(!length || length>=32768)return false;
+    wcscpy_s(directory,exe);
+    wchar_t* slash=wcsrchr(directory,L'\\');
+    if(!slash)return false;
+    slash[1]=0;
+    wchar_t pid[16];
+    _ultow_s(GetCurrentProcessId(),pid,16,10);
+    if(!SetEnvironmentVariableW(restartParent,pid))return false;
+
+    STARTUPINFOW startup={sizeof(STARTUPINFOW)};
+    PROCESS_INFORMATION child={};
+    // A launcher may close its job when the original game exits.
+    auto launch=[&](DWORD flags){
+        wcscpy_s(command,GetCommandLineW());
+        return CreateProcessW(exe,command,nullptr,nullptr,FALSE,flags,nullptr,
+                              directory,&startup,&child);
+    };
+    BOOL started=launch(CREATE_BREAKAWAY_FROM_JOB);
+    if(!started && GetLastError()==ERROR_ACCESS_DENIED)started=launch(0);
+    DWORD error=GetLastError();
+    SetEnvironmentVariableW(restartParent,nullptr);
+    if(!started)
+    {
+        fprintf(stderr,"mods: restart failed (Win32 %lu)\n",error);
+        return false;
+    }
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return true;
+}
+}
+#endif
 bool RestartWithMods()
 {
 #if defined(RAD_ANDROID)
@@ -207,7 +264,7 @@ bool RestartWithMods()
     env->DeleteLocalRef(activity);
     return ok;
 #elif defined(SRR2_OPENXR_PLATFORM_WIN32)
-    restartAfterShutdown=true;
+    if(!LaunchReplacement())return false;
     GetGame()->Stop();
     return true;
 #else
@@ -224,6 +281,14 @@ extern "C" int main( int argc, char *argv[] )
     OpenAndroidLogFile();
 #endif
 #if defined(SRR2_OPENXR_PLATFORM_WIN32)
+#if defined(RAD_MOD_FILES)
+    // Wait before opening the shared log or acquiring any SDL/OpenXR resources.
+    if(!WaitForPreviousGame())
+    {
+        MessageBoxW(nullptr,L"Mods saved. Please restart the game manually.",L"Mods",MB_OK);
+        return 1;
+    }
+#endif
     OpenPcvrLog();
     InstallWin32CrashHandler();
     SDL_LogSetOutputFunction( LogOutputFunction, NULL );
@@ -408,22 +473,6 @@ extern "C" int main( int argc, char *argv[] )
     // Shutdown SDL subsystems
     //
     SDL_Quit();
-#if defined(RAD_MOD_FILES) && defined(SRR2_OPENXR_PLATFORM_WIN32)
-    if(restartAfterShutdown)
-    {
-        STARTUPINFOW startup={sizeof(STARTUPINFOW)};
-        PROCESS_INFORMATION child={};
-        wchar_t exe[32768],command[32768];
-        wcscpy_s(command,GetCommandLineW());
-        if(GetModuleFileNameW(nullptr,exe,32768) &&
-           CreateProcessW(exe,command,nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child))
-        {
-            CloseHandle(child.hThread);
-            CloseHandle(child.hProcess);
-        }
-        else MessageBoxW(nullptr,L"Mods saved. Please restart the game manually.",L"Mods",MB_OK);
-    }
-#endif
 
     //
     // Pass any error codes back to the operating system.
