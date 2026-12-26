@@ -123,9 +123,9 @@ void CharacterMappable::LoadControllerMappings( unsigned int controllerId )
     if( SharOpenXR::IsVrModeEnabled() )
     {
         // Quest VR gameplay layout. Front-end A/B mappings remain untouched.
-        Map( "A", CharacterController::DoAction, 0, controllerId );
+        Map( "A", CharacterController::Jump, 0, controllerId );
         Map( "Y", CharacterController::DoAction, 0, controllerId );
-        Map( "B", CharacterController::Jump, 0, controllerId );
+        Map( "B", CharacterController::DoAction, 0, controllerId );
         Map( "LeftThumb", CharacterController::Dash, 0, controllerId );
         // Physical attacks are handled by tracked-hand strikes in VR.
     }

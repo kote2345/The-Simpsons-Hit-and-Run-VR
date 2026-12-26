@@ -278,11 +278,15 @@ void AdaptVrConsoleInput(const char* name,float value,bool desktop,
     else if(!std::strcmp(name,"LeftStickY")){set("MoveUp",std::max(0.0f,value));set("MoveDown",std::max(0.0f,-value));set("feMouseUp",value);}
     else if(!std::strcmp(name,"RightStickX")){set("CameraRight",std::max(0.0f,value));set("CameraLeft",std::max(0.0f,-value));set("CameraCarRight",std::max(0.0f,value));set("CameraCarLeft",std::max(0.0f,-value));set("feMouseLeft",value);}
     else if(!std::strcmp(name,"RightStickY")){set("CameraMoveIn",std::max(0.0f,value));set("CameraMoveOut",std::max(0.0f,-value));set("feMouseDown",value);}
-    else if(!std::strcmp(name,"A"))set("feSelect",value);
+    else if(!std::strcmp(name,"A"))
+    {
+        set("feSelect",value);
+        if(GetSharedVrState().vrModeEnabled)set("Jump",value);
+    }
     else if(!std::strcmp(name,"B"))
     {
         state->backButton=value;set("feBack",value);
-        if(GetSharedVrState().vrModeEnabled)set("Jump",value);
+        if(GetSharedVrState().vrModeEnabled)set("DoAction",value);
         else set("Sprint",value);
     }
     else if(!std::strcmp(name,"X")){state->attackButton=value;set("feFunction1",value);set("Attack",value);}
@@ -317,7 +321,9 @@ void EmitQuestControllerBindings(const VrInputFrame& input,
     set("LeftStickX",input.move.x);set("LeftStickY",input.move.y);
     set("RightStickX",input.look.x);set("RightStickY",input.look.y);
     set("A",input.select);set("B",input.back);set("X",input.attack);
-    set("Y",(input.select>0.0f||input.use>0.0f)?1.0f:0.0f);
+    // Left button only: folding select in here made the right A click double
+    // as DoAction, so it could never jump on the character mappable.
+    set("Y",input.use>0.0f?1.0f:0.0f);
     set("Start",input.menu);
     set("LeftTrigger",effectiveLeftTrigger);
     set("RightTrigger",effectiveRightTrigger);
